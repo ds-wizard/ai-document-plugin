@@ -216,8 +216,20 @@ def test_construct_chapter_prompt_formats_questions() -> None:
     prompt = _component().construct_chapter_prompt('Data', [MatchedQuestion(p('q1'), 'Q1', None, 'A1')])
     assert prompt is not None
     assert 'Chapter name: Data' in prompt
-    assert 'Q1' in prompt
-    assert 'A1' in prompt
+    assert f' - Question: Q1\n   Question path: {p("q1")}\n   Answer: A1\n' in prompt
+
+
+def test_construct_chapter_prompt_preserves_nested_questions() -> None:
+    child = MatchedQuestion(p('ch.parent.child'), 'Child', None, 'Child answer')
+    parent = MatchedQuestion(p('ch.parent'), 'Parent', None, None, [child])
+
+    prompt = _component().construct_chapter_prompt('Data', [parent])
+
+    assert prompt is not None
+    assert (
+        f' - Question: Parent\n   Question path: {p("ch.parent")}\n'
+        f'\t - Question: Child\n\t   Question path: {p("ch.parent.child")}\n\t   Answer: Child answer\n'
+    ) in prompt
 
 
 async def test_disabled_cover_page_is_omitted_even_when_source_data_are_available() -> None:
@@ -267,6 +279,13 @@ def test_match_replies_selection_handles_multianswer_groups() -> None:
     flattened = [child.reply for wrapper in result for child in wrapper.children if isinstance(child, MatchedQuestion)]
     assert len(flattened) == 2
     assert set(flattened) == {'No', 'Yes'}
+    prompt = component.construct_chapter_prompt('Data', result)
+    assert prompt is not None
+    assert prompt.count('SUBQUESTIONS GROUP:') == 2
+    assert prompt.count('Question path:') == 2
+    assert f'\t   Question path: {p("ch.listQ.uuidA.itemQ")}\n\t   Answer: Yes\n' in prompt
+    assert f'\t   Question path: {p("ch.listQ.uuidB.itemQ")}\n\t   Answer: No\n' in prompt
+    assert '*' not in prompt
 
 
 def test_handle_single_reply_adds_synthetic_neighbour_answers_from_depth_two() -> None:
@@ -303,6 +322,10 @@ def test_handle_single_reply_adds_synthetic_neighbour_answers_from_depth_two() -
     assert synthetic.title == 'Neighbor'
     assert synthetic.reply == 'No'
     assert synthetic.synthetic
+    prompt = component.construct_chapter_prompt('Data', result)
+    assert prompt is not None
+    assert f'   Question path: {p("ch.listQ.itemQ")}\n   Answer: Yes\n' in prompt
+    assert f'   Question path: {p("ch.listQ.neighborQ")}\n   Answer: No\n' in prompt
 
 
 def test_match_replies_selection_returns_empty_for_no_questions() -> None:

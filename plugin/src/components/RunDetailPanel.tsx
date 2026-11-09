@@ -29,6 +29,7 @@ type RunDetailPanelProps = {
 function RunNameEditor({
     name,
     onRename,
+    projectUuid,
 }: {
     name: string
     onRename: (name: string) => Promise<boolean>

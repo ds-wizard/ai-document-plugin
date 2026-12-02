@@ -2,7 +2,7 @@ from typing import Literal
 
 from pydantic import BaseModel
 
-from ai_document_plugin_service.ai.common.types import TemplateSection
+from ai_document_plugin_service.ai.common.types import TemplateContent, TemplateSection
 
 
 class CoverPageLabel(BaseModel):
@@ -55,3 +55,14 @@ class CoverPageDefinition(BaseModel):
 
 def cover_page_assignment_field_labels(definition: CoverPageDefinition) -> dict[str, str]:
     return {field.id: field.label for section in definition.sections for field in section.fields}
+
+
+def stored_cover_section_count(content: TemplateContent) -> int:
+    """Count the stored cover prefix, independently of the current YAML definition."""
+    count = 0
+    for section in content.sections:
+        # CoverPageSection metadata survives persistence through TemplateSection extras.
+        if not all(key in section.model_dump() for key in ('id', 'preview', 'fields')):
+            break
+        count += 1
+    return count

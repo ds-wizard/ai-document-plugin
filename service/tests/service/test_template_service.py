@@ -445,3 +445,60 @@ async def test_cover_sections_are_stored_but_hidden_when_editing_and_not_duplica
             cover_page_version=saved['cover_page_version'],
         )
     assert content['sections'] == [{'title': 'Projects', 'content': 'Custom body'}]
+
+
+@pytest.mark.parametrize(('stored_count', 'current_count'), [(2, 3), (3, 2), (0, 3), (3, 0)])
+async def test_changed_cover_section_count_preserves_body_on_save(stored_count, current_count):
+    database = _database()
+    body = [
+        {'title': 'Cover 0', 'content': 'User-defined body with the same title as a cover section'},
+        {'title': 'Second body section', 'content': 'Keep this too'},
+    ]
+    covers = [
+        COVER_DEFINITION.sections[0].model_copy(update={'id': f'cover_{i}', 'title': f'Cover {i}'})
+        for i in range(max(stored_count, current_count))
+    ]
+    record = TemplateRecord(
+        uuid=uuid.uuid4(),
+        title='Existing',
+        tenant_uuid=TENANT_UUID,
+        user_uuid=USER_UUID,
+        cover_page_version='1',
+        content=TemplateContent.model_validate(
+            {
+                'sections': [
+                    *[section.model_dump() for section in covers[:stored_count]],
+                    *body,
+                ]
+            }
+        ),
+    )
+    database.get_template.return_value = record
+    definition = COVER_DEFINITION.model_copy(update={'sections': covers[:current_count]})
+    service = TemplateService(database, definition)
+    detail = await service.get(_user(), record.uuid)
+    assert detail.content.model_dump(exclude_unset=True)['sections'] == body
+    await service.update(
+        _user(),
+        record.uuid,
+        TemplateUpdateRequest(
+            title=detail.title,
+            content=detail.content,
+            has_cover_page=True,
+        ),
+    )
+    saved = database.update_template.await_args.kwargs['content']
+    assert len(saved.sections) == current_count + len(body)
+    assert [section.model_dump(exclude_unset=True) for section in saved.sections[current_count:]] == body
+    database.get_template.return_value = TemplateRecord(
+        uuid=record.uuid,
+        title=record.title,
+        tenant_uuid=TENANT_UUID,
+        user_uuid=USER_UUID,
+        cover_page_version=definition.version,
+        content=TemplateContent.model_validate(saved.model_dump()),
+    )
+    reopened = await service.get(_user(), record.uuid)
+    assert [(section.title, section.content) for section in reopened.content.sections] == [
+        (section['title'], section['content']) for section in body
+    ]

@@ -7,6 +7,14 @@ logger = logging.getLogger(__name__)
 RAW_URL_PATTERN = re.compile(r'https?://[^\s)]+')
 
 
+def get_km_entity(km: dict, collection: str, uuid: str) -> dict[str, Any] | None:
+    """Resolve an entity reference, warning and skipping dangling references."""
+    entity = km.get('entities', {}).get(collection, {}).get(uuid)
+    if entity is None:
+        logger.warning('Missing knowledge model entity %s in %s; skipping reference', uuid, collection)
+    return entity
+
+
 def _strip_markdown_images(raw_value: str) -> str:
     result: list[str] = []
     i = 0
@@ -120,7 +128,9 @@ def _parse_item_select_reply(
         return ''
 
     question_uuid = question_path.rsplit('.', 1)[-1]
-    question = km.get('entities', {}).get('questions', {}).get(question_uuid, {})
+    question = get_km_entity(km, 'questions', question_uuid)
+    if question is None:
+        return ''
     list_question_uuid = question.get('listQuestionUuid')
     if not list_question_uuid:
         return ''
@@ -133,21 +143,34 @@ def _parse_item_select_reply(
             continue
 
         reply_question_uuid = reply_path.rsplit('.', 1)[-1]
-        question_type = km.get('entities', {}).get('questions', {}).get(reply_question_uuid, {}).get('questionType')
+        reply_question = get_km_entity(km, 'questions', reply_question_uuid)
+        if reply_question is None:
+            continue
+
+        question_type = reply_question.get('questionType')
         reply_value = reply_payload.get('value', {})
 
         if question_type == 'ValueQuestion':
             value = reply_value.get('value', '')
-            if value:
-                return value
+        elif question_type == 'IntegrationQuestion':
+            value = parse_integration_reply_value(reply_value)
+        else:
             continue
 
-        if question_type == 'IntegrationQuestion':
-            value = parse_integration_reply_value(reply_value)
-            if value:
-                return value
+        if value:
+            return value
 
     return ''
+
+
+def _parse_multichoice_reply(answer: dict[str, Any], km: dict[str, Any]) -> str:
+    labels = []
+    for answer_id in answer['value']:
+        entity = get_km_entity(km, 'choices', answer_id)
+        if entity is None:
+            continue
+        labels.append(entity['label'])
+    return ', '.join(labels)
 
 
 def parse_answer(  # ruff: ignore[too-many-return-statements]
@@ -157,22 +180,14 @@ def parse_answer(  # ruff: ignore[too-many-return-statements]
     question_path: str | None = None,
 ) -> str | None:
     answer_type = answer['type']
-    entities = km['entities']
-    answer_entities = entities['answers']
 
     if answer_type == 'AnswerReply':
-        entity = answer_entities.get(answer['value'], None)
+        entity = get_km_entity(km, 'answers', answer['value'])
         if entity is None:
-            logger.debug(
-                'Entity %s has no answer in the KM, strange...',
-                answer['value'],
-            )
             return ''
         return entity['label'] + (f' ({entity["advice"]})' if entity['advice'] is not None else '')
     if answer_type == 'MultiChoiceReply':
-        return ', '.join(
-            [km['entities']['choices'][answer_id]['label'] for answer_id in answer['value']],
-        )
+        return _parse_multichoice_reply(answer, km)
     if answer_type == 'IntegrationReply':
         return parse_integration_reply_value(answer)
     if answer_type == 'ItemListReply':

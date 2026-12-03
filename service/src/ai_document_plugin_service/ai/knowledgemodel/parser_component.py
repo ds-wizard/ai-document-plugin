@@ -1,9 +1,8 @@
 import logging
-from collections.abc import Iterator
 
 from haystack import component
 
-from ai_document_plugin_service.ai.generation.parse_answers import parse_integration_reply_value
+from ai_document_plugin_service.ai.generation.parse_answers import get_km_entity, parse_integration_reply_value
 from ai_document_plugin_service.ai.knowledgemodel.types import (
     Chapter,
     Choice,
@@ -39,22 +38,21 @@ class ParserComponent:
             },
         )
         top_level_questions: list[QuestionData] = []
-        for chapter_dict in self._iterate_km_chapters():
-            parsed_chapter = self.parse_chapter(chapter_dict['uuid'], replies)
-            top_level_questions.append(parsed_chapter)
+        for chapter_uuid in self.km['chapterUuids']:
+            parsed_chapter = self.parse_chapter(chapter_uuid, replies)
+            if parsed_chapter is not None:
+                top_level_questions.append(parsed_chapter)
         logger.info(
             'Finished parsing knowledge model replies',
             extra={'chapter_count': len(top_level_questions)},
         )
         return {'data': top_level_questions}
 
-    def _iterate_km_chapters(self) -> Iterator[dict]:
-        for chapter_uuid in self.km['chapterUuids']:
-            yield self.km['entities']['chapters'][chapter_uuid]
-
-    def parse_chapter(self, chapter_uuid: str, replies: dict) -> Chapter:
+    def parse_chapter(self, chapter_uuid: str, replies: dict) -> Chapter | None:
         """Parse a Chapter from the knowledge model."""
-        chapter_data = self.km['entities']['chapters'][chapter_uuid]
+        chapter_data = get_km_entity(self.km, 'chapters', chapter_uuid)
+        if chapter_data is None:
+            return None
 
         # Create chapter first (without questions)
         chapter = Chapter(
@@ -80,9 +78,11 @@ class ParserComponent:
         chapter.questions = questions
         return chapter
 
-    def parse_choice(self, choice_uuid: str) -> Choice:
+    def parse_choice(self, choice_uuid: str) -> Choice | None:
         """Parse a Choice from the knowledge model."""
-        choice_data = self.km['entities']['choices'][choice_uuid]
+        choice_data = get_km_entity(self.km, 'choices', choice_uuid)
+        if choice_data is None:
+            return None
         return Choice(label=choice_data['label'], uuid=choice_uuid)
 
     def parse_options_answer(
@@ -91,9 +91,11 @@ class ParserComponent:
         replies: dict,
         path: str,
         parent_question: OptionsQuestion | None = None,
-    ) -> OptionsAnswer:
+    ) -> OptionsAnswer | None:
         """Parse an OptionsAnswer from the knowledge model."""
-        answer_data = self.km['entities']['answers'][answer_uuid]
+        answer_data = get_km_entity(self.km, 'answers', answer_uuid)
+        if answer_data is None:
+            return None
 
         # Create answer first (without followups)
         answer = OptionsAnswer(
@@ -249,7 +251,7 @@ class ParserComponent:
             for answer_uuid in question.get('answerUuids', [])
         ]
 
-        options_question.answers = answers
+        options_question.answers = [answer for answer in answers if answer is not None]
 
         options_question.reply = self.get_option_reply(
             replies,
@@ -265,7 +267,10 @@ class ParserComponent:
     ) -> str:
         """Get the reply for the question."""
         reply = replies.get(path, {}).get('value', {}).get('value', '')
-        return self.km.get('entities', {}).get('answers', {}).get(reply, {}).get('label', '')
+        if not reply:
+            return ''
+        answer = get_km_entity(self.km, 'answers', reply)
+        return answer.get('label', '') if answer is not None else ''
 
     def parse_multi_choice_question(
         self,
@@ -277,12 +282,19 @@ class ParserComponent:
         parent_answer: OptionsAnswer | None = None,
     ) -> MultiChoiceQuestion:
         """Parse a MultiChoiceQuestion from the knowledge model."""
+        choices = []
+        for choice_uuid in question.get('choiceUuids', []):
+            choice = self.parse_choice(choice_uuid)
+            if choice is None:
+                continue
+            choices.append(choice)
+
         multichoice_question = MultiChoiceQuestion(
             path=path,
             uuid=question_uuid,
             title=question['title'],
             text=question.get('text'),
-            choices=[self.parse_choice(choice_uuid) for choice_uuid in question.get('choiceUuids', [])],
+            choices=choices,
             parent_question=parent_question,
             parent_answer=parent_answer,
         )
@@ -300,10 +312,13 @@ class ParserComponent:
     ) -> list[str]:
         """Get the reply for the question."""
         reply_values = replies.get(path, {}).get('value', {}).get('value', '')
-        return [
-            self.km.get('entities', {}).get('answers', {}).get(reply_value, {}).get('label', '')
-            for reply_value in reply_values
-        ]
+        labels = []
+        for reply_value in reply_values:
+            choice = get_km_entity(self.km, 'choices', reply_value)
+            if choice is None:
+                continue
+            labels.append(choice.get('label', ''))
+        return labels
 
     def parse_item_select_question(
         self,
@@ -350,19 +365,22 @@ class ParserComponent:
                 continue
 
             question_uuid = path_parts[-1]
-            question_type = self.km.get('entities', {}).get('questions', {}).get(question_uuid, {}).get('questionType')
+            question = get_km_entity(self.km, 'questions', question_uuid)
+            if question is None:
+                continue
+
+            question_type = question.get('questionType')
 
             if question_type == 'ValueQuestion':
                 value = reply_payload.get('value', {}).get('value', '')
-                if value:
-                    return value
-                continue
-
-            if question_type == 'IntegrationQuestion':
+            elif question_type == 'IntegrationQuestion':
                 answer = reply_payload.get('value', {})
                 value = parse_integration_reply_value(answer)
-                if value:
-                    return value
+            else:
+                continue
+
+            if value:
+                return value
 
         return ''
 
@@ -388,7 +406,9 @@ class ParserComponent:
         Raises:
             ValueError: If the question type is unknown.
         """
-        question = self.km['entities']['questions'][question_uuid]
+        question = get_km_entity(self.km, 'questions', question_uuid)
+        if question is None:
+            return None
         question_type = question.get('questionType')
         parser_by_type = {
             'ValueQuestion': self.parse_value_question,

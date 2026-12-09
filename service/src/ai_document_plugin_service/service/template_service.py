@@ -10,7 +10,7 @@ from ai_document_plugin_service.api.types import (
     TemplateScope,
     TemplateUpdateRequest,
 )
-from ai_document_plugin_service.cover_page.cover_page_definition import CoverPageDefinition, stored_cover_section_count
+from ai_document_plugin_service.cover_page.cover_page_definition import CoverPageDefinition
 from ai_document_plugin_service.service.errors import (
     AccessDeniedError,
     ConflictError,
@@ -28,7 +28,9 @@ class TemplateService:
     def __init__(self, database: Database, cover_definition: CoverPageDefinition) -> None:
         self._database = database
         self._cover_page_version = cover_definition.version
-        self._cover_page_sections = cover_definition.sections
+        self._cover_page_sections = [
+            section.model_copy(update={'is_cover_section': True}) for section in cover_definition.sections
+        ]
 
     async def list(self, auth: AuthenticatedUser) -> list[TemplateListItem]:
         records = await self._database.list_templates(auth.tenant_uuid, auth.user_uuid)
@@ -144,7 +146,9 @@ class TemplateService:
     def _to_detail(record: TemplateRecord) -> TemplateDetail:
         content = record.content
         if record.has_cover_page:
-            content = content.model_copy(update={'sections': content.sections[stored_cover_section_count(content) :]})
+            content = content.model_copy(
+                update={'sections': [section for section in content.sections if not section.is_cover_section]}
+            )
 
         return TemplateDetail(
             uuid=record.uuid,

@@ -52,3 +52,27 @@ def test_invalid_markup_is_rejected(markdown: str) -> None:
 
     with pytest.raises(SourceValidationError):
         validate_source_ids(markdown, {'q1'})
+
+
+def test_inline_claims_preserve_text_and_individual_sources() -> None:
+    markdown = '<statement source="q1">Data</statement> <statement source="q2">are archived.</statement>'
+    assert restore_source_paths(markdown, {'ch.name': 'q1', 'ch.storage': 'q2'}) == (
+        '<statement source="ch.name">Data</statement> <statement source="ch.storage">are archived.</statement>'
+    )
+
+
+@pytest.mark.parametrize(
+    ('markdown', 'message'),
+    [
+        ('<statement source=q1>Text.</statement>', 'Malformed statement tag at character 0'),
+        (
+            '<statement source="q1"><statement source="q2">Text.</statement></statement>',
+            'Nested statement tag at character 23',
+        ),
+    ],
+)
+def test_invalid_markup_reports_specific_error_and_position(markdown: str, message: str) -> None:
+    from ai_document_plugin_service.ai.common.source_ids import SourceValidationError, validate_source_ids
+
+    with pytest.raises(SourceValidationError, match=message):
+        validate_source_ids(markdown, {'q1', 'q2'})

@@ -27,7 +27,7 @@ async def generate_with_valid_sources(
         try:
             validate_source_ids(markdown, allowed_ids, require_sources=require_sources)
         except SourceValidationError as error:
-            logger.warning('Source validation failed', extra={'attempt': attempt + 1, 'error': str(error)})
+            logger.warning('Source validation failed (attempt %s): %s', attempt + 1, error)
             if attempt == _MAX_SOURCE_REPAIRS:
                 raise
             feedback = (
@@ -38,6 +38,9 @@ async def generate_with_valid_sources(
                 'Copy only IDs supporting each statement in the original input; never guess, renumber, '
                 'or replace an unknown ID with an arbitrary allowed ID. '
                 'Do not remove annotations to bypass validation.\n'
+                'Use flat, balanced <statement source="ID">claim</statement> tags with quoted IDs. '
+                'Close each tag before opening another; never wrap tagged claims in an outer statement tag. '
+                'Keep separate claims and their sources adjacent within the sentence.\n'
                 f'Invalid draft:\n{markdown}'
             )
         else:

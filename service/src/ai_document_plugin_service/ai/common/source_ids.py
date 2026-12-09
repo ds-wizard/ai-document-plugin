@@ -34,8 +34,18 @@ def extract_source_ids(markdown: str) -> set[str]:
             opened = False
             continue
         opening = _OPEN_STATEMENT.fullmatch(tag)
-        if opening is None or opened:
-            msg = 'Malformed or nested statement tag; use <statement source="q1">text</statement>'
+        if opening is None:
+            msg = (
+                f'Malformed statement tag at character {match.start()}; '
+                'use <statement source="ID">text</statement> with a quoted source attribute'
+            )
+            raise SourceValidationError(msg)
+        if opened:
+            msg = (
+                f'Nested statement tag at character {match.start()}; '
+                'close the previous statement before opening the next one. '
+                'Use adjacent claim tags, never an outer sentence or paragraph tag'
+            )
             raise SourceValidationError(msg)
         sources = opening.group(2).split()
         if not sources:

@@ -138,7 +138,7 @@ def create_persistence_schema(schema_name: str) -> PersistenceSchema:
         ),
     )
 
-    # Analysis-only documents, one row per generation (created together with it).
+    # Analysis-only documents, one row per generation, inserted on success or failure.
     generation_stats_table = Table(
         'generation_stats',
         metadata,
@@ -150,12 +150,6 @@ def create_persistence_schema(schema_name: str) -> PersistenceSchema:
         Column('dmp_polished', Text, nullable=True),
         Column(
             'created_at',
-            DateTime(timezone=True),
-            nullable=False,
-            server_default=func.now(),
-        ),
-        Column(
-            'updated_at',
             DateTime(timezone=True),
             nullable=False,
             server_default=func.now(),

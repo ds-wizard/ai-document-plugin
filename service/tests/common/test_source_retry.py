@@ -118,3 +118,19 @@ async def test_generation_llm_validates_section_ids_and_retries(succeeds: bool) 
     assert repaired[:2] == first
     assert 'Allowed source IDs: q1.' in repaired[2]['content']
     assert invalid in repaired[2]['content']
+
+
+async def test_nested_claims_are_repaired_as_adjacent_tags(caplog) -> None:
+    from unittest.mock import AsyncMock
+
+    from ai_document_plugin_service.ai.common.source_retry import generate_with_valid_sources
+
+    invalid = '<statement source="q1">Data <statement source="q2">are archived.</statement></statement>'
+    valid = '<statement source="q1">Data</statement> <statement source="q2">are archived.</statement>'
+    generate = AsyncMock(side_effect=[invalid, valid])
+    assert await generate_with_valid_sources(generate, {'q1', 'q2'}) == valid
+    feedback = generate.await_args_list[1].args[0]
+    assert 'Nested statement tag at character' in feedback
+    assert 'never wrap tagged claims in an outer statement tag' in feedback
+    assert invalid in feedback
+    assert 'Source validation failed (attempt 1): Nested statement tag' in caplog.text

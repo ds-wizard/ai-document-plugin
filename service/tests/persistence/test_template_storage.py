@@ -15,7 +15,8 @@ if TYPE_CHECKING:
 
 
 @pytest.mark.parametrize('operation', ['create', 'update'])
-async def test_template_writes_json_and_reads_typed_content(operation, monkeypatch):
+@pytest.mark.parametrize('is_cover_section', [False, True])
+async def test_template_writes_json_and_reads_typed_content(operation, is_cover_section, monkeypatch):
     database = PostgresDB.__new__(PostgresDB)
     schema = create_persistence_schema('test')
     database.schema_name = 'test'
@@ -29,8 +30,11 @@ async def test_template_writes_json_and_reads_typed_content(operation, monkeypat
         yield connection
 
     monkeypatch.setattr(database, '_connect', connect)
-    raw = {'description': 'Metadata', 'sections': [{'title': 'Parent', 'sections': [{'title': 'Child'}]}]}
+    raw: dict = {'description': 'Metadata', 'sections': [{'title': 'Parent', 'sections': [{'title': 'Child'}]}]}
     content = TemplateContent.model_validate(raw)
+    if is_cover_section:
+        content.sections[0] = content.sections[0].model_copy(update={'is_cover_section': True})
+        raw = {**raw, 'sections': [{**raw['sections'][0], 'is_cover_section': True}]}
     tenant_uuid = uuid4()
     template_uuid = uuid4()
     if operation == 'create':
@@ -55,6 +59,7 @@ async def test_template_writes_json_and_reads_typed_content(operation, monkeypat
         )
     )
     assert record.content == content
+    assert record.content.sections[0].is_cover_section is is_cover_section
 
 
 async def test_list_templates_skips_rows_with_invalid_content(monkeypatch):

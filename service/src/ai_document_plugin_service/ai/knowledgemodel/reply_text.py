@@ -1,22 +1,43 @@
 """Questionnaire replies as text, for the LLM input and the list of changes alike.
 
-A reply value is what DSW sends as a reply's ``value``: ``{type, value}``, where ``type`` says what it is (see
-the DSW document context schema). Replies that refer to other replies (item select, list items) are looked up in
-``replies``: the questionnaire's replies by path, see ``Replies``.
+A reply value is what DSW sends as a reply's ``value`` (see ``ReplyValue``). Replies that refer to other replies
+(item select, list items) are looked up in ``replies``: the questionnaire's reply values by path, see ``Replies``.
 """
 
 import logging
-from collections.abc import Mapping
-from typing import Any, override
+from collections.abc import Iterator, Mapping
+from typing import override
+from uuid import UUID
 
 from markdown_it import MarkdownIt
 
+from ai_document_plugin_service.ai.knowledgemodel.km_lookup import get_km_entity, question_at
 from ai_document_plugin_service.ai.knowledgemodel.list_items import find_list_path
+from ai_document_plugin_service.dsw.models import (
+    AnswerReply,
+    FileReply,
+    IntegrationReply,
+    IntegrationType,
+    ItemListReply,
+    ItemSelectQuestion,
+    ItemSelectReply,
+    KnowledgeModel,
+    ListQuestion,
+    MultiChoiceReply,
+    PlainType,
+    Reply,
+    ReplyValue,
+    StringReply,
+    UnknownIntegrationReplyType,
+)
 
 logger = logging.getLogger(__name__)
 
-type Replies = Mapping[str, Mapping[str, Any]]
-"""The questionnaire's replies by path, as DSW sends them: ``{path: {'value': {type, value}, ...}}``."""
+type Replies = Mapping[str, ReplyValue]
+"""The questionnaire's reply values by path."""
+
+# DSW still sends integration replies of this older type; the generated models do not list it.
+_LEGACY_INTEGRATION_TYPE = 'IntegrationLegacyType'
 
 
 class _TextMarkdown(MarkdownIt):
@@ -34,12 +55,20 @@ class _TextMarkdown(MarkdownIt):
 _MARKDOWN = _TextMarkdown('commonmark')
 
 
-def get_km_entity(km: dict, collection: str, uuid: str) -> dict[str, Any] | None:
-    """Resolve an entity reference, warning and skipping dangling references."""
-    entity = km.get('entities', {}).get(collection, {}).get(uuid)
-    if entity is None:
-        logger.warning('Missing knowledge model entity %s in %s; skipping reference', uuid, collection)
-    return entity
+class _ReplyValues(Mapping[str, ReplyValue]):
+    """The values of the replies DSW sends, read as ``Replies`` without copying them."""
+
+    def __init__(self, replies: Mapping[str, Reply]) -> None:
+        self._replies = replies
+
+    def __getitem__(self, path: str) -> ReplyValue:
+        return self._replies[path].value
+
+    def __iter__(self) -> Iterator[str]:
+        return iter(self._replies)
+
+    def __len__(self) -> int:
+        return len(self._replies)
 
 
 def _plain_integration_text(rendered: str) -> str:
@@ -61,41 +90,42 @@ def _plain_integration_text(rendered: str) -> str:
     return ' '.join(''.join(parts).split())
 
 
-def _parse_integration_reply_value(answer: dict[str, Any]) -> str:
-    value = answer.get('value', {})
+def _parse_integration_reply_value(answer: IntegrationReply) -> str:
+    value = answer.value
 
-    if value.get('type') == 'PlainType':
-        return value.get('value', '')
-    if value.get('type') in {'IntegrationType', 'IntegrationLegacyType'}:
-        return _plain_integration_text(value.get('value') or '')
+    if isinstance(value, PlainType):
+        return value.value
+    if isinstance(value, IntegrationType) or (
+        isinstance(value, UnknownIntegrationReplyType) and value.type == _LEGACY_INTEGRATION_TYPE
+    ):
+        return _plain_integration_text(value.value)
 
-    logger.warning('Unknown integration answer type: %s', value.get('type'))
+    logger.warning('Unknown integration answer type: %s', value.type)
     return ''
 
 
-def _describe_answer(answer: dict[str, Any], km: dict[str, Any], *, with_advice: bool) -> str:
-    entity = get_km_entity(km, 'answers', answer['value'])
+def _describe_answer(answer: AnswerReply, km: KnowledgeModel, *, with_advice: bool) -> str:
+    entity = get_km_entity(km.entities.answers, 'answers', answer.value)
     if entity is None:
         return ''
-    advice = entity.get('advice')
-    return entity['label'] + (f' ({advice})' if with_advice and advice is not None else '')
+    return entity.label + (f' ({entity.advice})' if with_advice and entity.advice is not None else '')
 
 
-def _describe_choices(answer: dict[str, Any], km: dict[str, Any]) -> str:
+def _describe_choices(answer: MultiChoiceReply, km: KnowledgeModel) -> str:
     labels = []
-    for choice_uuid in answer['value']:
-        entity = get_km_entity(km, 'choices', choice_uuid)
-        if entity is None:
+    for choice_uuid in answer.value:
+        choice = get_km_entity(km.entities.choices, 'choices', choice_uuid)
+        if choice is None:
             continue
-        labels.append(entity['label'])
+        labels.append(choice.label)
     return ', '.join(labels)
 
 
 def item_title(
-    km: dict[str, Any],
+    km: KnowledgeModel,
     replies: Replies,
     list_path: str,
-    item_uuid: str,
+    item_uuid: UUID | str,
     *,
     with_advice: bool = True,
     seen: frozenset[str] = frozenset(),
@@ -111,11 +141,12 @@ def item_title(
         return ''
     seen |= {item_path}
 
-    list_question = km.get('entities', {}).get('questions', {}).get(list_path.rsplit('.', 1)[-1], {})
-    for template_uuid in list_question.get('itemTemplateQuestionUuids', []):
+    list_question = question_at(km, list_path)
+    templates = list_question.item_template_question_uuids if isinstance(list_question, ListQuestion) else []
+    for template_uuid in templates:
         path = f'{item_path}.{template_uuid}'
-        value = (replies.get(path) or {}).get('value')
-        if not isinstance(value, dict):
+        value = replies.get(path)
+        if value is None:
             continue
         text = describe_reply(value, km, replies, path, with_advice=with_advice, seen=seen)
         if text and text.strip():
@@ -124,8 +155,8 @@ def item_title(
 
 
 def _describe_selected_item(
-    answer: dict[str, Any],
-    km: dict[str, Any],
+    answer: ItemSelectReply,
+    km: KnowledgeModel,
     replies: Replies,
     path: str | None,
     *,
@@ -133,23 +164,20 @@ def _describe_selected_item(
     seen: frozenset[str],
 ) -> str:
     """An item select refers to an item of the list its question names; it reads as that item's title."""
-    item_uuid = answer.get('value')
-    if not item_uuid or path is None:
+    if path is None:
         return ''
-    question = get_km_entity(km, 'questions', path.rsplit('.', 1)[-1])
-    list_question_uuid = question.get('listQuestionUuid') if question is not None else None
-    if not list_question_uuid:
+    question = get_km_entity(km.entities.questions, 'questions', path.rsplit('.', 1)[-1])
+    if not isinstance(question, ItemSelectQuestion) or question.list_question_uuid is None:
         return ''
-    values = ((reply_path, reply.get('value')) for reply_path, reply in replies.items())
-    list_path = find_list_path(list_question_uuid, item_uuid, values)
+    list_path = find_list_path(question.list_question_uuid, answer.value, replies.items())
     if list_path is None:
         return ''
-    return item_title(km, replies, list_path, item_uuid, with_advice=with_advice, seen=seen)
+    return item_title(km, replies, list_path, answer.value, with_advice=with_advice, seen=seen)
 
 
 def describe_reply(  # ruff: ignore[too-many-return-statements]
-    answer: dict[str, Any],
-    km: dict[str, Any],
+    answer: ReplyValue,
+    km: KnowledgeModel,
     replies: Replies | None = None,
     path: str | None = None,
     *,
@@ -164,35 +192,34 @@ def describe_reply(  # ruff: ignore[too-many-return-statements]
     Raises:
         RuntimeError: If the reply type is unknown.
     """
-    answer_type = answer['type']
     replies = replies or {}
 
-    if answer_type == 'AnswerReply':
+    if isinstance(answer, AnswerReply):
         return _describe_answer(answer, km, with_advice=with_advice)
-    if answer_type == 'MultiChoiceReply':
+    if isinstance(answer, MultiChoiceReply):
         return _describe_choices(answer, km)
-    if answer_type == 'IntegrationReply':
+    if isinstance(answer, IntegrationReply):
         return _parse_integration_reply_value(answer)
-    if answer_type == 'ItemListReply':
+    if isinstance(answer, ItemListReply):
         return None
-    if answer_type == 'StringReply':
-        return answer['value']
-    if answer_type == 'ItemSelectReply':
+    if isinstance(answer, StringReply):
+        return answer.value
+    if isinstance(answer, ItemSelectReply):
         return _describe_selected_item(answer, km, replies, path, with_advice=with_advice, seen=seen)
-    if answer_type == 'FileReply':
-        logger.debug('Skipping unsupported answer type %s', answer_type)
+    if isinstance(answer, FileReply):
+        logger.debug('Skipping unsupported answer type %s', answer.type)
         return ''
 
     msg = 'Unknown answer type'
-    logger.error('Unknown answer type encountered while parsing reply', extra={'answer_type': answer_type})
-    raise RuntimeError(msg, answer_type)
+    logger.error('Unknown answer type encountered while parsing reply', extra={'answer_type': answer.type})
+    raise RuntimeError(msg, answer.type)
 
 
 def parse_answer(
-    answer: dict[str, Any],
-    km: dict[str, Any],
-    replies: Replies | None = None,
+    answer: ReplyValue,
+    km: KnowledgeModel,
+    replies: Mapping[str, Reply] | None = None,
     question_path: str | None = None,
 ) -> str | None:
     """A reply value as text for the LLM."""
-    return describe_reply(answer, km, replies, question_path)
+    return describe_reply(answer, km, _ReplyValues(replies) if replies is not None else None, question_path)

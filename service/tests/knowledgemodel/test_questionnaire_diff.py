@@ -4,6 +4,9 @@ from collections.abc import Iterable
 from typing import Any
 from uuid import UUID
 
+from dsw_fixtures import km_model, names, p, questionnaire_detail, replies_model, reply_value
+from dsw_fixtures import reply as dsw_reply
+
 from ai_document_plugin_service.ai.knowledgemodel.questionnaire_diff import (
     NO_LONGER_IN_QUESTIONNAIRE,
     REMOVED_OPTION,
@@ -48,11 +51,15 @@ KM: dict[str, Any] = {
 
 
 def reply(reply_type: str, value: Any) -> dict[str, Any]:
-    return {'value': {'type': reply_type, 'value': value}, 'createdAt': '2026-11-20T10:00:00Z', 'createdBy': None}
+    return dsw_reply(reply_type, value)
 
 
 def text(path: str, value: str) -> StoredReply:
-    return StoredReply(path, {'type': 'StringReply', 'value': value})
+    return StoredReply(path, reply_value('StringReply', value))
+
+
+def snapshot(km: dict[str, Any], replies: dict[str, Any]) -> list[StoredReply]:
+    return build_snapshot(km_model(km), replies_model(replies))
 
 
 def tree(
@@ -60,8 +67,7 @@ def tree(
     new_replies: dict[str, Any],
     km: dict[str, Any] | None = None,
 ) -> list[ChangeNode]:
-    stored = build_snapshot(KM, old_replies)
-    return change_tree(stored, {'knowledgeModel': km or KM, 'replies': new_replies})
+    return change_tree(snapshot(KM, old_replies), questionnaire_detail(km or KM, new_replies))
 
 
 def outline(nodes: Iterable[ChangeNode], depth: int = 0) -> list[tuple[int, str | None, ChangeKind | None]]:
@@ -75,7 +81,7 @@ def outline(nodes: Iterable[ChangeNode], depth: int = 0) -> list[tuple[int, str 
 
 def find(nodes: Iterable[ChangeNode], path: str) -> ChangeNode:
     for node in nodes:
-        if node.path == path:
+        if names(node.path) == path:
             return node
         with contextlib.suppress(LookupError):
             return find(node.children, path)
@@ -100,15 +106,15 @@ def test_diff_of_identical_snapshots_is_empty() -> None:
 
 
 def test_diff_ignores_the_stored_label_since_it_is_not_part_of_the_value() -> None:
-    old = StoredReply('a', {'type': 'AnswerReply', 'value': YES}, display_text='Yes')
-    new = StoredReply('a', {'type': 'AnswerReply', 'value': YES}, display_text='Ano')
+    old = StoredReply('a', reply_value('AnswerReply', YES), display_text='Yes')
+    new = StoredReply('a', reply_value('AnswerReply', YES), display_text='Ano')
 
     assert diff_replies([old], [new]) == []
 
 
 def test_diff_sees_a_reordered_item_list_as_a_change() -> None:
-    old = StoredReply('l', {'type': 'ItemListReply', 'value': [ITEM_1, ITEM_2]})
-    new = StoredReply('l', {'type': 'ItemListReply', 'value': [ITEM_2, ITEM_1]})
+    old = StoredReply('l', reply_value('ItemListReply', [ITEM_1, ITEM_2]))
+    new = StoredReply('l', reply_value('ItemListReply', [ITEM_2, ITEM_1]))
 
     assert [change.kind for change in diff_replies([old], [new])] == [ChangeKind.CHANGED]
 
@@ -116,7 +122,7 @@ def test_diff_sees_a_reordered_item_list_as_a_change() -> None:
 def test_diff_sees_a_changed_integration_record_with_the_same_text_as_a_change() -> None:
     def zenodo(record_id: int) -> StoredReply:
         value = {'type': 'IntegrationType', 'value': 'Zenodo', 'raw': {'id': record_id}}
-        return StoredReply('i', {'type': 'IntegrationReply', 'value': value})
+        return StoredReply('i', reply_value('IntegrationReply', value))
 
     old, new = zenodo(1), zenodo(2)
 
@@ -129,12 +135,12 @@ def test_a_changed_text_sits_under_its_chapter_with_both_values() -> None:
 
     assert tree(old, new) == [
         ChangeNode(
-            'c1',
+            p('c1'),
             NodeKind.CHAPTER,
             'Data',
             children=(
                 ChangeNode(
-                    'c1.plain',
+                    p('c1.plain'),
                     NodeKind.QUESTION,
                     'Notes',
                     change=ValueChange(ChangeKind.CHANGED, 'before', 'after'),
@@ -185,7 +191,7 @@ def test_an_item_titled_by_an_item_select_takes_the_title_of_the_selected_item()
         f'c1.uses.{use}.pick': reply('ItemSelectReply', ITEM_1),
     }
 
-    nodes = change_tree(build_snapshot(km, {}), {'knowledgeModel': km, 'replies': replies})
+    nodes = tree({}, replies, km)
 
     assert find(nodes, 'c1.uses').change == ValueChange(ChangeKind.ADDED, None, 'Survey')
 
@@ -217,13 +223,11 @@ def test_a_choice_the_knowledge_model_no_longer_has_falls_back_to_the_stored_lab
     km['entities']['chapters']['c1']['questionUuids'].append('formats')
     km['entities']['questions']['formats'] = {'questionType': 'MultiChoiceQuestion', 'title': 'Formats'}
     km['entities']['choices'] = {csv: {'label': 'CSV'}, json: {'label': 'JSON'}}
-    stored = build_snapshot(km, {'c1.formats': reply('MultiChoiceReply', [csv])})
+    stored = snapshot(km, {'c1.formats': reply('MultiChoiceReply', [csv])})
     km_without_csv = copy.deepcopy(km)
     del km_without_csv['entities']['choices'][csv]
 
-    nodes = change_tree(
-        stored, {'knowledgeModel': km_without_csv, 'replies': {'c1.formats': reply('MultiChoiceReply', [json])}}
-    )
+    nodes = change_tree(stored, questionnaire_detail(km_without_csv, {'c1.formats': reply('MultiChoiceReply', [json])}))
 
     assert find(nodes, 'c1.formats').change == ValueChange(ChangeKind.CHANGED, 'CSV', 'JSON')
 
@@ -256,7 +260,7 @@ def test_the_replies_of_a_list_the_knowledge_model_no_longer_has_are_no_longer_i
     nodes = tree(replies, replies, km_without_list)
 
     assert [node.title for node in nodes] == [NO_LONGER_IN_QUESTIONNAIRE]
-    assert [node.path for node in nodes[0].children] == ['c1.items', f'c1.items.{ITEM_1}.name']
+    assert [names(node.path) for node in nodes[0].children] == ['c1.items', f'c1.items.{ITEM_1}.name']
     assert all(node.change is not None and node.change.kind == ChangeKind.REMOVED for node in nodes[0].children)
     assert find(nodes, f'c1.items.{ITEM_1}.name').change == ValueChange(ChangeKind.REMOVED, 'Survey', None)
 
@@ -290,7 +294,7 @@ def test_a_changed_follow_up_shows_the_answer_of_its_unchanged_question() -> Non
     question = find(tree(old, new), 'c1.opt')
 
     assert (question.change, question.answer) == (None, 'Yes')
-    assert [child.path for child in question.children] == [f'c1.opt.{YES}.why']
+    assert [names(child.path) for child in question.children] == [f'c1.opt.{YES}.why']
 
 
 def test_a_changed_answer_is_shown_once_with_the_follow_ups_of_the_old_answer_under_it() -> None:
@@ -370,8 +374,7 @@ def test_an_item_select_finds_its_list_outside_its_own_parent() -> None:
     old = {**items, **titles, 'c2.pick': reply('ItemSelectReply', ITEM_1)}
     new = {**items, **titles, 'c2.pick': reply('ItemSelectReply', ITEM_2)}
 
-    stored = build_snapshot(km, old)
-    nodes = change_tree(stored, {'knowledgeModel': km, 'replies': new})
+    nodes = change_tree(snapshot(km, old), questionnaire_detail(km, new))
 
     assert find(nodes, 'c2.pick').change == ValueChange(ChangeKind.CHANGED, 'Survey', 'Interviews')
 
@@ -385,9 +388,9 @@ def test_a_reply_to_a_question_the_knowledge_model_no_longer_has_goes_into_a_las
 
     nodes = tree(old, new, km_without_notes)
 
-    assert [(node.path, node.title) for node in nodes] == [('c1', 'Data'), ('', NO_LONGER_IN_QUESTIONNAIRE)]
+    assert [(names(node.path), node.title) for node in nodes] == [('c1', 'Data'), ('', NO_LONGER_IN_QUESTIONNAIRE)]
     assert nodes[-1].children == (
-        ChangeNode('c1.plain', NodeKind.QUESTION, None, change=ValueChange(ChangeKind.REMOVED, 'gone', None)),
+        ChangeNode(p('c1.plain'), NodeKind.QUESTION, None, change=ValueChange(ChangeKind.REMOVED, 'gone', None)),
     )
 
 

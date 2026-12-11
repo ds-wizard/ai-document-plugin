@@ -2,6 +2,7 @@ from datetime import date
 from pathlib import Path
 
 import yaml
+from dsw_fixtures import project_version, questionnaire_detail, uid, user_permission
 
 from ai_document_plugin_service.cover_page.cover_page_definition import CoverPageDefinition
 from ai_document_plugin_service.cover_page.cover_page_renderer import CoverPageRenderer
@@ -16,42 +17,26 @@ def _renderer() -> CoverPageRenderer:
     return CoverPageRenderer(translate_cover_page(CoverPageDefinition.model_validate(raw_definition), 'en'))
 
 
-def _sources() -> CoverDataSources:
+def _sources(project_name: str = 'Potato project') -> CoverDataSources:
+    detail = questionnaire_detail(
+        {'entities': {'phases': {'phase-1': {'title': 'Before Submitting the Proposal'}}}},
+        name=project_name,
+        phaseUuid=uid('phase-1'),
+        permissions=[user_permission('Hana', 'Litavská', ['VIEW', 'COMMENT', 'EDIT', 'ADMIN'])],
+        knowledgeModelPackage={
+            'uuid': uid('package'),
+            'id': 'dsw.root',
+            'name': 'DSW Knowledge Model',
+            'version': '1.2.0',
+            'description': '',
+        },
+    )
     return CoverDataSources(
-        questionnaire_detail={
-            'name': 'Potato project',
-            'phaseUuid': 'phase-1',
-            'permissions': [
-                {
-                    'member': {'firstName': 'Hana', 'lastName': 'Litavská', 'type': 'UserMember'},
-                    'perms': ['VIEW', 'COMMENT', 'EDIT', 'ADMIN'],
-                },
-            ],
-            'knowledgeModelPackage': {
-                'name': 'DSW Knowledge Model',
-                'version': '1.2.0',
-                'organizationId': 'dsw',
-                'kmId': 'root',
-            },
-        },
-        knowledge_model={
-            'entities': {
-                'phases': {
-                    'phase-1': {'title': 'Before Submitting the Proposal'},
-                },
-            },
-        },
+        questionnaire_detail=detail,
+        knowledge_model=detail.knowledge_model,
         project_versions=[
-            {
-                'name': 'Version 2',
-                'updatedAt': '2018-02-21T00:00:00Z',
-                'description': 'Latest version',
-            },
-            {
-                'name': 'Version 1',
-                'updatedAt': '2018-01-21T00:00:00Z',
-                'description': 'First version',
-            },
+            project_version('Version 2', '2018-02-21T00:00:00Z', 'Latest version'),
+            project_version('Version 1', '2018-01-21T00:00:00Z', 'First version'),
         ],
         generated_on=date(2026, 9, 1),
     )
@@ -63,13 +48,13 @@ def test_render_matches_current_cover_markdown() -> None:
     assert markdown == (
         '# Data Management Plan\n'
         '\n'
-        '| Metadata      | Details                                     |\n'
-        '|:--------------|:--------------------------------------------|\n'
-        '| Project Name  | Potato project                              |\n'
-        '| Based On      | DSW Knowledge Model, 1.2.0 (dsw:root:1.2.0) |\n'
-        '| Project Phase | Before Submitting the Proposal              |\n'
-        '| Created By    | Hana Litavská                               |\n'
-        '| Generated On  | 01.09.2026                                  |\n'
+        '| Metadata      | Details                        |\n'
+        '|:--------------|:-------------------------------|\n'
+        '| Project Name  | Potato project                 |\n'
+        '| Based On      | DSW Knowledge Model, 1.2.0     |\n'
+        '| Project Phase | Before Submitting the Proposal |\n'
+        '| Created By    | Hana Litavská                  |\n'
+        '| Generated On  | 01.09.2026                     |\n'
         '\n'
         'Data Management Plan created in Data Stewardship Wizard «ds-wizard.org» '
         'using AI document generation plugin\n'
@@ -84,10 +69,7 @@ def test_render_matches_current_cover_markdown() -> None:
 
 
 def test_render_keeps_english_labels_and_original_project_values() -> None:
-    sources = _sources()
-    assert sources.questionnaire_detail is not None
-    sources.questionnaire_detail['name'] = 'Český projekt'
-    markdown = _renderer().render(sources)
+    markdown = _renderer().render(_sources('Český projekt'))
 
     assert '# Data Management Plan' in markdown
     assert 'Project Name' in markdown
@@ -96,10 +78,6 @@ def test_render_keeps_english_labels_and_original_project_values() -> None:
 
 
 def test_render_escapes_pipe_in_metadata_value() -> None:
-    sources = _sources()
-    assert sources.questionnaire_detail is not None
-    sources.questionnaire_detail['name'] = 'Potato | project'
-
-    markdown = _renderer().render(sources)
+    markdown = _renderer().render(_sources('Potato | project'))
 
     assert 'Potato \\| project' in markdown

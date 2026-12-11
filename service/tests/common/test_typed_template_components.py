@@ -1,6 +1,7 @@
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock
 
+from dsw_fixtures import km_model
 from haystack import Pipeline
 
 from ai_document_plugin_service.ai.assignment.assignment_component import AssignmentComponent
@@ -19,7 +20,7 @@ async def test_haystack_assignment_accepts_typed_template():
     pipeline.add_component('assign', assign)
     template = TemplateContent(sections=[TemplateSection(title='Body')])
 
-    km = {'entities': {'questions': {}, 'chapters': {}, 'answers': {}}}
+    km = km_model({})
     result = await pipeline.run_async({'assign': {'data': [], 'template_data': template, 'km': km}})
 
     assert result['assign']['assignments'][0].title == 'Body'

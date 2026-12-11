@@ -2,6 +2,7 @@ from unittest.mock import AsyncMock
 from uuid import uuid4
 
 import pytest
+from dsw_fixtures import questionnaire_detail
 from haystack import Pipeline
 
 from ai_document_plugin_service.ai.common.types import TemplateContent
@@ -15,11 +16,7 @@ async def test_run_pipeline_passes_typed_template_to_components(monkeypatch):
     runner = AsyncMock(side_effect=StopPipeline)
     monkeypatch.setattr('ai_document_plugin_service.ai.run_pipeline.run_haystack_pipeline', runner)
     client = AsyncMock()
-    client.get_questionnaire_detail.return_value = {
-        'replies': {},
-        'knowledgeModel': {},
-        'knowledgeModelPackage': {'uuid': str(uuid4()), 'name': 'Model', 'version': '1'},
-    }
+    client.get_questionnaire_detail.return_value = questionnaire_detail()
     raw = {'description': 'Metadata', 'sections': [{'title': 'Parent', 'sections': [{'title': 'Child'}]}]}
     template = TemplateContent.model_validate(raw)
 

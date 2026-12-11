@@ -3,7 +3,7 @@ import itertools
 import logging
 import time
 from collections.abc import Callable
-from typing import Any, NamedTuple, TypedDict
+from typing import NamedTuple, TypedDict
 from uuid import UUID
 
 from haystack import component
@@ -26,6 +26,7 @@ from ai_document_plugin_service.ai.common.llm_client import LLMClient
 from ai_document_plugin_service.ai.common.progress import progress_percent
 from ai_document_plugin_service.ai.common.types import AssignmentStats, TemplateContent
 from ai_document_plugin_service.ai.knowledgemodel.types import QuestionData
+from ai_document_plugin_service.dsw.models import KnowledgeModel
 
 logger = logging.getLogger(__name__)
 
@@ -194,7 +195,7 @@ class AssignmentComponent:
         self,
         data: list[QuestionData],
         template_data: TemplateContent,
-        km: dict[str, Any],
+        km: KnowledgeModel,
         on_progress: Callable[[str], None] | None = None,
         stored_question_paths: SectionQuestionPaths | None = None,
     ) -> AssignmentComponentResult:
@@ -213,7 +214,7 @@ class AssignmentComponent:
         self,
         data: list[QuestionData],
         template_data: TemplateContent,
-        km: dict[str, Any],
+        km: KnowledgeModel,
         on_progress: Callable[[str], None] | None = None,
         stored_question_paths: SectionQuestionPaths | None = None,
     ) -> AssignmentComponentResult:

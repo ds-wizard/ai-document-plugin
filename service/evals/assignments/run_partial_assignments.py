@@ -38,6 +38,7 @@ from ai_document_plugin_service.ai.common.config import load_config
 from ai_document_plugin_service.ai.common.llm_client import LLMClient
 from ai_document_plugin_service.ai.common.types import AssignmentStats, TemplateContent
 from ai_document_plugin_service.ai.knowledgemodel.parser_component import ParserComponent
+from ai_document_plugin_service.dsw.models import KnowledgeModel
 
 SERVICE_DIR = Path(__file__).resolve().parents[2]
 RESULTS_DIR = SERVICE_DIR / 'data' / 'results' / 'assignments'
@@ -118,7 +119,7 @@ async def _assign(
     component: AssignmentComponent,
     questions: list[Any],
     template: TemplateContent,
-    km: dict[str, Any],
+    km: KnowledgeModel,
     stored: SectionQuestionPaths | None,
 ) -> tuple[SectionQuestionPaths, AssignmentStats | None, float]:
     started = time.perf_counter()
@@ -135,12 +136,11 @@ async def _assign(
 async def _run(
     experiment_dir: Path,
     template: TemplateContent,
-    km_data: dict[str, Any],
+    km: KnowledgeModel,
     component: AssignmentComponent,
     selected_indices: list[int] | None,
 ) -> None:
-    km = km_data['knowledgeModel']
-    questions = ParserComponent().run(km_data)['data']
+    questions = ParserComponent().run(km)['data']
     leaves = _leaf_sections(template_sections_to_records(template.sections))
     _write_json(experiment_dir / 'sections.json', leaves)
 
@@ -236,7 +236,7 @@ def main() -> None:
     experiment_dir = RESULTS_DIR / args.experiment
     service_config = load_config(str(args.config))
     raw_km = json.loads(args.km.read_text(encoding='utf-8'))
-    km_data = raw_km if 'knowledgeModel' in raw_km else {'knowledgeModel': raw_km, 'replies': {}}
+    km = KnowledgeModel.model_validate(raw_km.get('knowledgeModel', raw_km))
 
     llm_client = LLMClient(uuid4())
     llm_client.update_config(args.model, args.api_key, args.api_url, args.parallel_workers)
@@ -262,7 +262,7 @@ def main() -> None:
         _run(
             experiment_dir,
             template_content,
-            km_data,
+            km,
             component,
             args.sections,
         )

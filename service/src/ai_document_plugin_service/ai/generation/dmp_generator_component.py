@@ -17,10 +17,17 @@ from ai_document_plugin_service.ai.common.types import AssignmentStats
 from ai_document_plugin_service.ai.generation.llm import (
     GenerationLLM,
 )
+from ai_document_plugin_service.ai.knowledgemodel.km_lookup import question_at
 from ai_document_plugin_service.ai.knowledgemodel.reachable_replies import reachable_replies
 from ai_document_plugin_service.ai.knowledgemodel.reply_text import parse_answer
 from ai_document_plugin_service.cover_page.cover_page_renderer import CoverPageRenderer
 from ai_document_plugin_service.cover_page.cover_page_resolvers import CoverDataSources
+from ai_document_plugin_service.dsw.models import (
+    KnowledgeModel,
+    ProjectDetailQuestionnaireDTO,
+    ProjectVersionList,
+    Reply,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -63,10 +70,10 @@ class DmpGeneratorComponent:
     @component.output_types(markdown=str, debug_markdown=str, cover_page=str, stats=AssignmentStats)
     async def run_async(
         self,
-        replies: dict,
-        km: dict,
-        questionnaire_detail: dict[str, Any] | None = None,
-        project_versions: list[dict[str, Any]] | None = None,
+        replies: dict[str, Reply],
+        km: KnowledgeModel,
+        questionnaire_detail: ProjectDetailQuestionnaireDTO | None = None,
+        project_versions: list[ProjectVersionList] | None = None,
         *,
         include_cover_page: bool = False,
         created_at: datetime | None = None,
@@ -226,10 +233,10 @@ class DmpGeneratorComponent:
     @component.output_types(markdown=str, debug_markdown=str, cover_page=str, stats=AssignmentStats)
     def run(
         self,
-        replies: dict,
-        km: dict,
-        questionnaire_detail: dict[str, Any] | None = None,
-        project_versions: list[dict[str, Any]] | None = None,
+        replies: dict[str, Reply],
+        km: KnowledgeModel,
+        questionnaire_detail: ProjectDetailQuestionnaireDTO | None = None,
+        project_versions: list[ProjectVersionList] | None = None,
         *,
         include_cover_page: bool = False,
         created_at: datetime | None = None,
@@ -243,7 +250,7 @@ class DmpGeneratorComponent:
         )
 
     @staticmethod
-    def _get_reply_keys_at_level(replies: dict[str, Any], prefix: str) -> list[str]:
+    def _get_reply_keys_at_level(replies: Iterable[str], prefix: str) -> list[str]:
         """Return reply keys that are prefix + exactly one more segment (neighbouring replies)."""
         if not prefix:
             return [k for k in replies if '.' not in k]
@@ -281,8 +288,8 @@ class DmpGeneratorComponent:
     def match_replies_selection(
         self,
         questions: dict[str, Any],
-        replies: dict[str, Any],
-        km: dict[str, Any],
+        replies: dict[str, Reply],
+        km: KnowledgeModel,
         depth: int = 0,
         override_uuids: list[str] | None = None,
     ) -> tuple[list[dict[str, Any]], bool]:
@@ -344,8 +351,8 @@ class DmpGeneratorComponent:
     def handle_multi_replies(
         self,
         questions: dict[str, Any],
-        replies: dict[str, Any],
-        km: dict[str, Any],
+        replies: dict[str, Reply],
+        km: KnowledgeModel,
         depth: int,
         override_uuids: list[str],
     ) -> tuple[list[dict[str, Any]], bool]:
@@ -396,8 +403,8 @@ class DmpGeneratorComponent:
     def handle_single_reply(
         self,
         questions: dict[str, Any],
-        replies: dict[str, Any],
-        km: dict[str, Any],
+        replies: dict[str, Reply],
+        km: KnowledgeModel,
         depth: int,
         override_uuids: list[str],
     ) -> tuple[list[dict[str, Any]], bool]:
@@ -456,8 +463,8 @@ class DmpGeneratorComponent:
         self,
         item: dict[str, Any],
         question_path: str,
-        replies: dict[str, Any],
-        km: dict[str, Any],
+        replies: dict[str, Reply],
+        km: KnowledgeModel,
         depth: int,
         override_uuids: list[str],
     ) -> tuple[dict[str, Any], bool]:
@@ -481,7 +488,7 @@ class DmpGeneratorComponent:
             )
         if question_path in replies:
             res['reply'] = parse_answer(
-                replies[question_path]['value'],
+                replies[question_path].value,
                 km,
                 replies=replies,
                 question_path=question_path,
@@ -513,8 +520,8 @@ class DmpGeneratorComponent:
     def _collect_neighbouring_reply_items(
         self,
         questions: dict[str, Any],
-        replies: dict[str, Any],
-        km: dict[str, Any],
+        replies: dict[str, Reply],
+        km: KnowledgeModel,
         override_uuids: list[str],
         question_paths_covered: set[str],
     ) -> list[dict[str, Any]]:
@@ -533,39 +540,28 @@ class DmpGeneratorComponent:
     @staticmethod
     def _build_synthetic_question_item(
         key: str,
-        replies: dict,
-        km: dict,
+        replies: dict[str, Reply],
+        km: KnowledgeModel,
     ) -> dict | None:
         """Create a question-result dict for a reply that was not part of the original assignment.
 
         Returns ``None`` if the reply is empty, unparseable, or the question UUID
         is missing from the knowledge model.
         """
-        try:
-            parsed = parse_answer(
-                replies[key]['value'],
-                km,
-                replies=replies,
-                question_path=key,
-            )
-        except (KeyError, TypeError):
+        reply = replies.get(key)
+        if reply is None:
             return None
-        if parsed is None or (isinstance(parsed, str) and not parsed.strip()):
+        parsed = parse_answer(reply.value, km, replies=replies, question_path=key)
+        if parsed is None or not parsed.strip():
             return None
-        km_questions = km['entities']['questions']
-        question_uuid = key.rsplit('.', maxsplit=1)[-1]
-        if question_uuid not in km_questions:
-            logger.debug(
-                'Question %s from %s not found in the KM',
-                question_uuid,
-                key,
-            )
+        question = question_at(km, key)
+        if question is None:
+            logger.debug('Question of %s not found in the KM', key)
             return None
-        question = km_questions[question_uuid]
         return {
             'question_path': key,
-            'question_title': question['title'],
-            'question_text': question['text'],
+            'question_title': question.title,
+            'question_text': question.text,
             'include': None,
             'type': 'question',
             'debug-info': 'Question added because of being on same level as selected question',
@@ -694,8 +690,8 @@ class DmpGeneratorComponent:
         self,
         node: SerializedSectionAssignment,
         depth: int,
-        replies: dict,
-        km: dict,
+        replies: dict[str, Reply],
+        km: KnowledgeModel,
         llm: GenerationLLM,
         stats: AssignmentStats | None = None,
         generation_instruction: str = '',
@@ -712,10 +708,10 @@ class DmpGeneratorComponent:
         self,
         depth: int,
         heading: str,
-        km: dict,
+        km: KnowledgeModel,
         llm: GenerationLLM,
         node: SerializedSectionAssignment,
-        replies: dict,
+        replies: dict[str, Reply],
         stats: AssignmentStats | None,
         generation_instruction: str,
     ) -> _ScheduledSection:
@@ -738,10 +734,10 @@ class DmpGeneratorComponent:
     def _handle_leaf_section(
         self,
         heading: str,
-        km: dict,
+        km: KnowledgeModel,
         llm: GenerationLLM,
         node: SerializedSectionAssignment,
-        replies: dict,
+        replies: dict[str, Reply],
         stats: AssignmentStats | None,
         generation_instruction: str,
     ) -> _ScheduledSection:
@@ -768,8 +764,8 @@ class DmpGeneratorComponent:
         self,
         node: SerializedSectionAssignment,
         heading: str,
-        replies: dict,
-        km: dict,
+        replies: dict[str, Reply],
+        km: KnowledgeModel,
         llm: GenerationLLM,
         stats: AssignmentStats | None = None,
         generation_instruction: str = '',

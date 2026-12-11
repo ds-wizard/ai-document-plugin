@@ -3,8 +3,10 @@
 from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from enum import StrEnum
-from typing import Any, NamedTuple
+from typing import NamedTuple
+from uuid import UUID
 
+from ai_document_plugin_service.ai.knowledgemodel.km_lookup import question_at
 from ai_document_plugin_service.ai.knowledgemodel.questionnaire_snapshot import (
     StoredReply,
     build_snapshot,
@@ -12,6 +14,15 @@ from ai_document_plugin_service.ai.knowledgemodel.questionnaire_snapshot import 
 )
 from ai_document_plugin_service.ai.knowledgemodel.reachable_replies import child_questions
 from ai_document_plugin_service.ai.knowledgemodel.reply_text import Replies, describe_reply, item_title
+from ai_document_plugin_service.dsw.models import (
+    AnswerReply,
+    ItemListReply,
+    ItemSelectReply,
+    KnowledgeModel,
+    ListQuestion,
+    MultiChoiceReply,
+    ProjectDetailQuestionnaireDTO,
+)
 
 MAX_ITEM_TITLE_LENGTH = 80
 REMOVED_OPTION = '(removed option)'
@@ -85,7 +96,7 @@ def diff_replies(old: Iterable[StoredReply], new: Iterable[StoredReply]) -> list
     return changes
 
 
-def change_tree(stored: Iterable[StoredReply], current_detail: dict[str, Any]) -> list[ChangeNode]:
+def change_tree(stored: Iterable[StoredReply], current_detail: ProjectDetailQuestionnaireDTO) -> list[ChangeNode]:
     """The changes between ``stored`` and the questionnaire detail as DSW returns it now, as a tree.
 
     What changed is what ``diff_replies`` says. Where each change goes comes from walking the current knowledge
@@ -97,9 +108,9 @@ def change_tree(stored: Iterable[StoredReply], current_detail: dict[str, Any]) -
     Labels and titles come from the current knowledge model; answers and choices it no longer knows fall back to
     the label stored with the reply.
     """
-    km = current_detail['knowledgeModel']
+    km = current_detail.knowledge_model
     old = {reply.path: reply for reply in stored}
-    current = build_snapshot(km, current_detail['replies'])
+    current = build_snapshot(km, current_detail.replies)
     new = {reply.path: reply for reply in current}
     walk = _Walk(
         km,
@@ -110,7 +121,7 @@ def change_tree(stored: Iterable[StoredReply], current_detail: dict[str, Any]) -
         _as_replies(new),
     )
 
-    tree = [node for chapter_uuid in km['chapterUuids'] if (node := walk.chapter(chapter_uuid)) is not None]
+    tree = [node for chapter_uuid in km.chapter_uuids if (node := walk.chapter(chapter_uuid)) is not None]
     placed = {node.path for node in _all_nodes(tree) if node.change is not None}
     unplaced = tuple(
         ChangeNode(path, NodeKind.QUESTION, _question_title(km, path), change=walk.value_change(change))
@@ -125,7 +136,7 @@ def change_tree(stored: Iterable[StoredReply], current_detail: dict[str, Any]) -
 class _QuestionAt(NamedTuple):
     """A question at one place in the questionnaire."""
 
-    uuid: str
+    uuid: UUID
     path: str
     # Whether the questionnaire has the question there now, see ChangeNode.reachable.
     reachable: bool
@@ -133,22 +144,23 @@ class _QuestionAt(NamedTuple):
 
 @dataclass(frozen=True)
 class _Walk:
-    km: dict[str, Any]
+    km: KnowledgeModel
     old: Mapping[str, StoredReply]
     new: Mapping[str, StoredReply]
     changes: Mapping[str, ReplyChange]
     old_replies: Replies
     new_replies: Replies
 
-    def chapter(self, chapter_uuid: str) -> ChangeNode | None:
-        chapter = self.km['entities']['chapters'].get(chapter_uuid, {})
-        question_uuids = chapter.get('questionUuids', [])
+    def chapter(self, chapter_uuid: UUID) -> ChangeNode | None:
+        chapter = self.km.entities.chapters.get(chapter_uuid)
+        if chapter is None:
+            return None
         children = self._question_nodes(
-            _QuestionAt(uuid, f'{chapter_uuid}.{uuid}', reachable=True) for uuid in question_uuids
+            _QuestionAt(uuid, f'{chapter_uuid}.{uuid}', reachable=True) for uuid in chapter.question_uuids
         )
         if not children:
             return None
-        return ChangeNode(chapter_uuid, NodeKind.CHAPTER, chapter.get('title'), children=children, reachable=True)
+        return ChangeNode(str(chapter_uuid), NodeKind.CHAPTER, chapter.title, children=children, reachable=True)
 
     def _question_nodes(self, questions: Iterable[_QuestionAt]) -> tuple[ChangeNode, ...]:
         nodes = map(self._question, questions)
@@ -157,8 +169,8 @@ class _Walk:
     def _question(self, at: _QuestionAt) -> ChangeNode | None:
         """The question with the changes under it, or None when nothing in it changed."""
         path = at.path
-        entities = self.km['entities']
-        question = entities['questions'].get(at.uuid)
+        entities = self.km.entities
+        question = entities.questions.get(at.uuid)
         if question is None:
             return None
 
@@ -172,7 +184,7 @@ class _Walk:
             _QuestionAt(uuid, child_path, reachable=at.reachable and child_path in current_paths)
             for uuid, child_path in dict.fromkeys(below)
         )
-        if question.get('questionType') == 'ListQuestion':
+        if isinstance(question, ListQuestion):
             children = self._items(path, children, reachable=at.reachable)
 
         change = self.changes.get(path)
@@ -181,7 +193,7 @@ class _Walk:
         return ChangeNode(
             path,
             NodeKind.QUESTION,
-            question.get('title'),
+            question.title,
             change=self.value_change(change) if change else None,
             answer=None if change else self._answer(new),
             children=children,
@@ -193,7 +205,7 @@ class _Walk:
         by_item: dict[str, list[ChangeNode]] = {}
         for node in questions:
             by_item.setdefault(node.path[len(list_path) + 1 :].split('.', 1)[0], []).append(node)
-        current_items = _strings(self.new[list_path].raw) if list_path in self.new else []
+        current_items = _item_uuids(self.new[list_path]) if list_path in self.new else set()
         return tuple(
             ChangeNode(
                 f'{list_path}.{item_uuid}',
@@ -212,9 +224,9 @@ class _Walk:
 
     def _answer(self, reply: StoredReply | None) -> str | None:
         """The label of the answer an options reply selects."""
-        if reply is None or reply.reply_type != 'AnswerReply':
+        if reply is None or not isinstance(reply.value, AnswerReply):
             return None
-        return _answer_label(reply, self.km)
+        return _answer_label(reply.value, reply.display_text, self.km)
 
     def value_change(self, change: ReplyChange) -> ValueChange:
         return ValueChange(
@@ -230,17 +242,14 @@ def _all_nodes(nodes: Iterable[ChangeNode]) -> Iterator[ChangeNode]:
         yield from _all_nodes(node.children)
 
 
-def _questions(km: dict[str, Any]) -> dict[str, Any]:
-    return km['entities']['questions']
-
-
-def _question_title(km: dict[str, Any], path: str) -> str | None:
-    return _questions(km).get(path.rsplit('.', 1)[-1], {}).get('title')
+def _question_title(km: KnowledgeModel, path: str) -> str | None:
+    question = question_at(km, path)
+    return question.title if question is not None else None
 
 
 def _as_replies(replies: Mapping[str, StoredReply]) -> Replies:
-    """Stored replies in the shape DSW sends them, as ``reply_text`` reads them."""
-    return {path: {'value': reply.value} for path, reply in replies.items()}
+    """The values of stored replies by path, as ``reply_text`` reads them."""
+    return {path: reply.value for path, reply in replies.items()}
 
 
 def _short_title(text: str) -> str:
@@ -250,35 +259,36 @@ def _short_title(text: str) -> str:
     return title
 
 
-def _item_title(km: dict[str, Any], replies: Replies, list_path: str, item_uuid: str) -> str:
+def _item_title(km: KnowledgeModel, replies: Replies, list_path: str, item_uuid: UUID | str) -> str:
     """An item has no title of its own: it is its reply to the first question of the list's item template."""
     return _short_title(item_title(km, replies, list_path, item_uuid, with_advice=False)) or UNTITLED_ITEM
 
 
-def _answer_label(reply: StoredReply, km: dict[str, Any]) -> str:
-    return entity_label(km['entities'], 'answers', reply.raw) or reply.display_text or REMOVED_OPTION
+def _answer_label(value: AnswerReply, display_text: str | None, km: KnowledgeModel) -> str:
+    return entity_label(km.entities.answers, value.value) or display_text or REMOVED_OPTION
 
 
-def _strings(raw: object) -> list[str]:
-    """The UUIDs of a multi-choice or item-list reply."""
-    return [value for value in raw if isinstance(value, str)] if isinstance(raw, list) else []
+def _item_uuids(reply: StoredReply) -> set[str]:
+    """The items of an item-list reply, as they appear in paths."""
+    return {str(item) for item in reply.value.value} if isinstance(reply.value, ItemListReply) else set()
 
 
-def _describe_value(reply: StoredReply, km: dict[str, Any], replies: Replies) -> str:
-    if reply.reply_type == 'AnswerReply':
-        return _answer_label(reply, km)
-    if reply.reply_type == 'MultiChoiceReply':
-        return _describe_choices(reply, km)
-    if reply.reply_type == 'ItemListReply':
-        return ', '.join(_item_title(km, replies, reply.path, item_uuid) for item_uuid in _strings(reply.raw))
-    text = describe_reply(reply.value, km, replies, reply.path, with_advice=False) or ''
-    if reply.reply_type == 'ItemSelectReply':
+def _describe_value(reply: StoredReply, km: KnowledgeModel, replies: Replies) -> str:
+    value = reply.value
+    if isinstance(value, AnswerReply):
+        return _answer_label(value, reply.display_text, km)
+    if isinstance(value, MultiChoiceReply):
+        return _describe_choices(value, reply.display_text, km)
+    if isinstance(value, ItemListReply):
+        return ', '.join(_item_title(km, replies, reply.path, item_uuid) for item_uuid in value.value)
+    text = describe_reply(value, km, replies, reply.path, with_advice=False) or ''
+    if isinstance(value, ItemSelectReply):
         return _short_title(text) or UNTITLED_ITEM
     return text
 
 
-def _describe_choices(reply: StoredReply, km: dict[str, Any]) -> str:
-    labels = [entity_label(km['entities'], 'choices', choice) for choice in _strings(reply.raw)]
+def _describe_choices(value: MultiChoiceReply, display_text: str | None, km: KnowledgeModel) -> str:
+    labels = [entity_label(km.entities.choices, choice) for choice in value.value]
     if labels and all(labels):
         return ', '.join(label for label in labels if label)
-    return reply.display_text or REMOVED_OPTION
+    return display_text or REMOVED_OPTION

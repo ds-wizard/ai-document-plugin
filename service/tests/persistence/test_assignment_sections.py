@@ -5,6 +5,8 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 from uuid import UUID, uuid4
 
+from dsw_fixtures import km_model, p
+
 from ai_document_plugin_service.ai.assignment.assignment_component import AssignmentComponent
 from ai_document_plugin_service.ai.assignment.compatibility_utils import (
     collect_leaf_question_paths,
@@ -21,7 +23,7 @@ from ai_document_plugin_service.ai.persistence.assignment_saver_component import
 from ai_document_plugin_service.ai.persistence.database import PostgresDB, SectionAssignmentsContainer
 from ai_document_plugin_service.ai.persistence.schema import create_persistence_schema
 
-KM = {
+KM_JSON = {
     'chapterUuids': ['ch1'],
     'entities': {
         'chapters': {
@@ -35,6 +37,7 @@ KM = {
         'choices': {},
     },
 }
+KM = km_model(KM_JSON)
 RAW_TEMPLATE = {
     'sections': [
         {'title': 'Intro', 'content': 'Introduce the project.'},
@@ -55,7 +58,7 @@ def _leaf_ids(template: TemplateContent) -> list[UUID]:
 def _generated_assignments():
     sections = template_sections_to_records(TEMPLATE.sections)
     intro, _first_child, second_child = collect_leaf_sections(sections)
-    section_id_to_paths = {intro.id: ['ch1.q1'], second_child.id: ['ch1.q1', 'ch1.q2']}
+    section_id_to_paths = {intro.id: [p('ch1.q1')], second_child.id: [p('ch1.q1'), p('ch1.q2')]}
     return convert_mappings_to_assignment_tree_recursive(sections, section_id_to_paths, KM)
 
 
@@ -63,9 +66,9 @@ def test_leaf_question_paths_are_collected_by_section_id():
     intro, first_child, second_child = _leaf_ids(TEMPLATE)
 
     assert collect_leaf_question_paths(_generated_assignments()) == {
-        intro: ['ch1.q1'],
+        intro: [p('ch1.q1')],
         first_child: [],
-        second_child: ['ch1.q1', 'ch1.q2'],
+        second_child: [p('ch1.q1'), p('ch1.q2')],
     }
 
 
@@ -81,7 +84,7 @@ def _loader(stored: SectionQuestionPaths | None) -> AssignmentLoaderComponent:
 
 
 async def test_loader_returns_every_stored_section():
-    stored = {uuid4(): ['ch1.q1'], uuid4(): []}
+    stored = {uuid4(): [p('ch1.q1')], uuid4(): []}
 
     result = await _loader(stored).run_async(uuid4(), uuid4())
 
@@ -106,7 +109,7 @@ def _assignment_component(llm_answer: dict[str, list[str]]) -> tuple[AssignmentC
 
 async def test_assignment_asks_for_all_leaves_but_only_updates_the_missing_ones():
     intro, first_child, second_child = _leaf_ids(TEMPLATE)
-    questions = ParserComponent().run({'knowledgeModel': KM, 'replies': {}})['data']
+    questions = ParserComponent().run(KM)['data']
     # Sections are "Intro" ("A"), "First child" ("B") and "Second child" ("C"). The answers for the stored
     # "Intro" and "Second child" differ from what is stored and must not replace it.
     component, match_questions = _assignment_component({'1': ['B', 'C'], '2': ['A', 'B']})
@@ -116,7 +119,12 @@ async def test_assignment_asks_for_all_leaves_but_only_updates_the_missing_ones(
         questions,
         TEMPLATE,
         KM,
-        stored_question_paths={intro: ['ch1.q1'], second_child: ['ch1.q1', 'ch1.q2'], stale_section_id: ['ch1.q2']},
+        # The stale section is no longer in the template and must be left out.
+        stored_question_paths={
+            intro: [p('ch1.q1')],
+            second_child: [p('ch1.q1'), p('ch1.q2')],
+            stale_section_id: [p('ch1.q2')],
+        },
     )
 
     assert match_questions.await_args is not None
@@ -125,14 +133,14 @@ async def test_assignment_asks_for_all_leaves_but_only_updates_the_missing_ones(
     assert result['has_new_assignments'] is True
     assert result['stats'] is not None
     assert collect_leaf_question_paths(result['assignments']) == {
-        intro: ['ch1.q1'],
-        first_child: ['ch1.q1', 'ch1.q2'],
-        second_child: ['ch1.q1', 'ch1.q2'],
+        intro: [p('ch1.q1')],
+        first_child: [p('ch1.q1'), p('ch1.q2')],
+        second_child: [p('ch1.q1'), p('ch1.q2')],
     }
 
 
 async def test_assignment_makes_no_llm_calls_when_every_leaf_is_stored():
-    questions = ParserComponent().run({'knowledgeModel': KM, 'replies': {}})['data']
+    questions = ParserComponent().run(KM)['data']
     stored = collect_leaf_question_paths(_generated_assignments())
     component, match_questions = _assignment_component({})
 
@@ -189,7 +197,7 @@ async def test_save_assignments_replaces_section_rows_with_one_row_per_section_i
         knowledge_model_uuid,
         'Model',
         '1',
-        {first_section: ['ch1.q1'], second_section: []},
+        {first_section: [p('ch1.q1')], second_section: []},
         template_uuid,
     )
 
@@ -205,7 +213,7 @@ async def test_save_assignments_replaces_section_rows_with_one_row_per_section_i
             'knowledge_model_uuid': knowledge_model_uuid,
             'template_uuid': template_uuid,
             'section_id': first_section,
-            'question_paths': ['ch1.q1'],
+            'question_paths': [p('ch1.q1')],
         },
         {
             'knowledge_model_uuid': knowledge_model_uuid,

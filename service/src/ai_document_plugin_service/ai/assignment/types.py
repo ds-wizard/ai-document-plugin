@@ -9,7 +9,7 @@ from ai_document_plugin_service.ai.common.types import TemplateSection
 class AssignmentQuestionNode(TypedDict, total=False):
     question_path: str
     question_title: str
-    question_text: str
+    question_text: str | None
     children: dict[str, 'AssignmentQuestionNode']
     include: bool
     value: bool

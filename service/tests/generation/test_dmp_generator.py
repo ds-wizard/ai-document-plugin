@@ -3,6 +3,16 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from dsw_fixtures import (
+    km_model,
+    names,
+    p,
+    project_version,
+    questionnaire_detail,
+    replies_model,
+    reply_value,
+    uid,
+)
 
 from ai_document_plugin_service.ai.assignment.types import SectionAssignment, SerializedSectionAssignment
 from ai_document_plugin_service.ai.common.config import load_config
@@ -18,6 +28,7 @@ from ai_document_plugin_service.cover_page.cover_page_definition import (
 )
 from ai_document_plugin_service.cover_page.cover_page_renderer import CoverPageRenderer
 from ai_document_plugin_service.cover_page.translations import translate_cover_page
+from ai_document_plugin_service.dsw.models import KnowledgeModel, ProjectDetailQuestionnaireDTO, ProjectVersionList
 
 TEST_CONFIG_PATH = str(Path(__file__).resolve().parents[2] / 'config.test.yaml')
 TEST_CONFIG = load_config(TEST_CONFIG_PATH)
@@ -42,66 +53,54 @@ def _serialize_assignments(assignments: list[SectionAssignment]) -> list[Seriali
     return [assignment.to_dict() for assignment in assignments]
 
 
-def _km_fixture() -> dict:
-    return {
-        'chapterUuids': ['ch'],
-        'entities': {
-            'phases': {},
-            'questions': {
-                'listQ': {'title': 'List', 'text': 'List text', 'questionType': 'ListQuestion'},
-                'itemQ': {'title': 'Item', 'text': 'Item text', 'questionType': 'ValueQuestion'},
-                'neighborQ': {'title': 'Neighbor', 'text': 'Neighbor text', 'questionType': 'ValueQuestion'},
+def _km_fixture() -> KnowledgeModel:
+    return km_model(
+        {
+            'chapterUuids': ['ch'],
+            'entities': {
+                'phases': {},
+                'questions': {
+                    'listQ': {'title': 'List', 'text': 'List text', 'questionType': 'ListQuestion'},
+                    'itemQ': {'title': 'Item', 'text': 'Item text', 'questionType': 'ValueQuestion'},
+                    'neighborQ': {'title': 'Neighbor', 'text': 'Neighbor text', 'questionType': 'ValueQuestion'},
+                },
+                'answers': {
+                    'yes': {'label': 'Yes', 'advice': None},
+                    'no': {'label': 'No', 'advice': None},
+                },
+                'chapters': {'ch': {'title': 'Chapter', 'questionUuids': ['itemQ', 'neighborQ']}},
+                'choices': {},
             },
-            'answers': {
-                'yes': {'label': 'Yes', 'advice': None},
-                'no': {'label': 'No', 'advice': None},
-            },
-            'chapters': {'ch': {'title': 'Chapter', 'questionUuids': ['itemQ', 'neighborQ']}},
-            'choices': {},
-        },
-    }
+        }
+    )
 
 
-def _questionnaire_detail_fixture() -> dict:
-    return {
-        'name': 'Potato project',
-        'phaseUuid': 'phase-1',
-        'knowledgeModelPackage': {
+KM_WITH_PHASE = {'entities': {'phases': {'phase-1': {'title': 'Before Submitting the Proposal'}}}}
+
+
+def _questionnaire_detail_fixture() -> ProjectDetailQuestionnaireDTO:
+    return questionnaire_detail(
+        KM_WITH_PHASE,
+        name='Potato project',
+        phaseUuid=uid('phase-1'),
+        knowledgeModelPackage={
+            'uuid': uid('package'),
+            'id': 'dsw.root',
             'name': 'DSW Knowledge Model',
             'version': '1.2.0',
+            'description': '',
         },
-    }
+    )
 
 
-def _km_with_phase_fixture() -> dict:
-    return {
-        'chapterUuids': [],
-        'entities': {
-            'phases': {
-                'phase-1': {
-                    'title': 'Before Submitting the Proposal',
-                },
-            },
-            'questions': {},
-            'answers': {},
-            'chapters': {},
-            'choices': {},
-        },
-    }
+def _km_with_phase_fixture() -> KnowledgeModel:
+    return km_model(KM_WITH_PHASE)
 
 
-def _project_versions_fixture() -> list[dict]:
+def _project_versions_fixture() -> list[ProjectVersionList]:
     return [
-        {
-            'name': 'Version 1',
-            'updatedAt': '2018-01-21T00:00:00Z',
-            'description': 'First version',
-        },
-        {
-            'name': 'Version 2',
-            'updatedAt': '2018-02-21T00:00:00Z',
-            'description': 'Latest version',
-        },
+        project_version('Version 1', '2018-01-21T00:00:00Z', 'First version'),
+        project_version('Version 2', '2018-02-21T00:00:00Z', 'Latest version'),
     ]
 
 
@@ -254,16 +253,18 @@ def test_match_replies_selection_handles_multianswer_groups() -> None:
     km = _km_fixture()
     questions = {
         'itemQ': {
-            'question_path': 'ch.listQ.*.itemQ',
+            'question_path': p('ch.listQ.*.itemQ'),
             'question_title': 'Item',
             'question_text': 'Item text',
             'children': {},
         },
     }
-    replies = {
-        'ch.listQ.uuidA.itemQ': {'value': {'type': 'AnswerReply', 'value': 'yes'}},
-        'ch.listQ.uuidB.itemQ': {'value': {'type': 'AnswerReply', 'value': 'no'}},
-    }
+    replies = replies_model(
+        {
+            'ch.listQ.uuidA.itemQ': {'value': {'type': 'AnswerReply', 'value': 'yes'}},
+            'ch.listQ.uuidB.itemQ': {'value': {'type': 'AnswerReply', 'value': 'no'}},
+        }
+    )
 
     result, has_answer = component.match_replies_selection(questions, replies, km)
 
@@ -279,16 +280,18 @@ def test_handle_single_reply_adds_synthetic_neighbour_answers_from_depth_two() -
     km = _km_fixture()
     questions = {
         'itemQ': {
-            'question_path': 'ch.listQ.itemQ',
+            'question_path': p('ch.listQ.itemQ'),
             'question_title': 'Item',
             'question_text': 'Item text',
             'children': {},
         },
     }
-    replies = {
-        'ch.listQ.itemQ': {'value': {'type': 'AnswerReply', 'value': 'yes'}},
-        'ch.listQ.neighborQ': {'value': {'type': 'AnswerReply', 'value': 'no'}},
-    }
+    replies = replies_model(
+        {
+            'ch.listQ.itemQ': {'value': {'type': 'AnswerReply', 'value': 'yes'}},
+            'ch.listQ.neighborQ': {'value': {'type': 'AnswerReply', 'value': 'no'}},
+        }
+    )
 
     result, has_answer = component.handle_single_reply(
         questions=questions,
@@ -300,8 +303,8 @@ def test_handle_single_reply_adds_synthetic_neighbour_answers_from_depth_two() -
 
     assert has_answer is True
     assert len(result) == 2
-    assert result[0]['question_path'] == 'ch.listQ.itemQ'
-    synthetic = next(item for item in result if item['question_path'] == 'ch.listQ.neighborQ')
+    assert names(result[0]['question_path']) == 'ch.listQ.itemQ'
+    synthetic = next(item for item in result if names(item['question_path']) == 'ch.listQ.neighborQ')
     assert synthetic['question_title'] == 'Neighbor'
     assert synthetic['reply'] == 'No'
     assert synthetic['debug-info']
@@ -314,141 +317,164 @@ def test_match_replies_selection_returns_empty_for_no_questions() -> None:
 
 
 def test_parse_answer_item_select_reply_returns_selected_item_value() -> None:
-    km = {
-        'entities': {
-            'questions': {
-                'listQ': {
-                    'questionType': 'ListQuestion',
-                    'title': 'Languages',
-                    'text': 'List languages',
-                    'itemTemplateQuestionUuids': ['languageQ', 'levelQ'],
+    km = km_model(
+        {
+            'entities': {
+                'questions': {
+                    'listQ': {
+                        'questionType': 'ListQuestion',
+                        'title': 'Languages',
+                        'text': 'List languages',
+                        'itemTemplateQuestionUuids': ['languageQ', 'levelQ'],
+                    },
+                    'selectQ': {
+                        'questionType': 'ItemSelectQuestion',
+                        'listQuestionUuid': 'listQ',
+                        'title': 'Preferred language',
+                        'text': 'Your preferred language for communication',
+                    },
+                    'levelQ': {'questionType': 'OptionsQuestion', 'title': 'Level', 'text': None},
+                    'languageQ': {'questionType': 'IntegrationQuestion', 'title': 'Language', 'text': None},
                 },
-                'selectQ': {
-                    'questionType': 'ItemSelectQuestion',
-                    'listQuestionUuid': 'listQ',
-                    'title': 'Preferred language',
-                    'text': 'Your preferred language for communication',
+                'answers': {
+                    'native': {'label': 'Native', 'advice': None},
                 },
-                'levelQ': {'questionType': 'OptionsQuestion', 'title': 'Level', 'text': None},
-                'languageQ': {'questionType': 'IntegrationQuestion', 'title': 'Language', 'text': None},
+                'chapters': {},
+                'choices': {},
             },
-            'answers': {
-                'native': {'label': 'Native', 'advice': None},
-            },
-            'chapters': {},
-            'choices': {},
-        },
-    }
-    replies = {
-        'chapter.listQ': {
-            'value': {
-                'type': 'ItemListReply',
-                'value': ['item-a', 'selected-item'],
-            },
-        },
-        'chapter.listQ.selected-item.levelQ': {
-            'value': {
-                'type': 'AnswerReply',
-                'value': 'native',
-            },
-        },
-        'chapter.listQ.selected-item.languageQ': {
-            'value': {
-                'type': 'IntegrationReply',
+        }
+    )
+    replies = replies_model(
+        {
+            'chapter.listQ': {
                 'value': {
-                    'type': 'PlainType',
-                    'value': 'English',
+                    'type': 'ItemListReply',
+                    'value': ['item-a', 'selected-item'],
                 },
             },
-        },
-        'chapter.selectQ': {
-            'value': {
-                'type': 'ItemSelectReply',
-                'value': 'selected-item',
+            'chapter.listQ.selected-item.levelQ': {
+                'value': {
+                    'type': 'AnswerReply',
+                    'value': 'native',
+                },
             },
-        },
-    }
+            'chapter.listQ.selected-item.languageQ': {
+                'value': {
+                    'type': 'IntegrationReply',
+                    'value': {
+                        'type': 'PlainType',
+                        'value': 'English',
+                    },
+                },
+            },
+            'chapter.selectQ': {
+                'value': {
+                    'type': 'ItemSelectReply',
+                    'value': 'selected-item',
+                },
+            },
+        }
+    )
 
     parsed = parse_answer(
-        replies['chapter.selectQ']['value'],
+        replies[p('chapter.selectQ')].value,
         km,
         replies=replies,
-        question_path='chapter.selectQ',
+        question_path=p('chapter.selectQ'),
     )
 
     assert parsed == 'English'
 
 
 def test_parse_answer_item_select_reply_finds_a_list_outside_its_own_parent() -> None:
-    km = {
-        'entities': {
-            'questions': {
-                'listQ': {'questionType': 'ListQuestion', 'itemTemplateQuestionUuids': ['nameQ']},
-                'nameQ': {'questionType': 'ValueQuestion'},
-                'selectQ': {'questionType': 'ItemSelectQuestion', 'listQuestionUuid': 'listQ'},
+    km = km_model(
+        {
+            'entities': {
+                'questions': {
+                    'listQ': {'questionType': 'ListQuestion', 'itemTemplateQuestionUuids': ['nameQ']},
+                    'nameQ': {'questionType': 'ValueQuestion'},
+                    'selectQ': {'questionType': 'ItemSelectQuestion', 'listQuestionUuid': 'listQ'},
+                },
+                'answers': {},
             },
-            'answers': {},
-        },
-    }
-    replies = {
-        'chapterA.listQ': {'value': {'type': 'ItemListReply', 'value': ['selected-item']}},
-        'chapterA.listQ.selected-item.nameQ': {'value': {'type': 'StringReply', 'value': 'Alice'}},
-        'chapterB.parentQ.answer.selectQ': {'value': {'type': 'ItemSelectReply', 'value': 'selected-item'}},
-    }
+        }
+    )
+    replies = replies_model(
+        {
+            'chapterA.listQ': {'value': {'type': 'ItemListReply', 'value': ['selected-item']}},
+            'chapterA.listQ.selected-item.nameQ': {'value': {'type': 'StringReply', 'value': 'Alice'}},
+            'chapterB.parentQ.answer.selectQ': {'value': {'type': 'ItemSelectReply', 'value': 'selected-item'}},
+        }
+    )
 
     parsed = parse_answer(
-        replies['chapterB.parentQ.answer.selectQ']['value'],
+        replies[p('chapterB.parentQ.answer.selectQ')].value,
         km,
         replies=replies,
-        question_path='chapterB.parentQ.answer.selectQ',
+        question_path=p('chapterB.parentQ.answer.selectQ'),
     )
 
     assert parsed == 'Alice'
 
 
 def test_parse_answer_item_select_reply_takes_the_first_template_question_not_the_first_reply() -> None:
-    km = {
-        'entities': {
-            'questions': {
-                'contributors': {'questionType': 'ListQuestion', 'itemTemplateQuestionUuids': ['name', 'orcid']},
-                'name': {'questionType': 'ValueQuestion'},
-                'orcid': {'questionType': 'IntegrationQuestion'},
-                'user': {'questionType': 'ItemSelectQuestion', 'listQuestionUuid': 'contributors'},
+    km = km_model(
+        {
+            'entities': {
+                'questions': {
+                    'contributors': {'questionType': 'ListQuestion', 'itemTemplateQuestionUuids': ['name', 'orcid']},
+                    'name': {'questionType': 'ValueQuestion'},
+                    'orcid': {'questionType': 'IntegrationQuestion'},
+                    'user': {'questionType': 'ItemSelectQuestion', 'listQuestionUuid': 'contributors'},
+                },
             },
-        },
-    }
-    replies = {
-        'c1.contributors': {'value': {'type': 'ItemListReply', 'value': ['ferda']}},
-        'c1.contributors.ferda.orcid': {
-            'value': {'type': 'IntegrationReply', 'value': {'type': 'PlainType', 'value': '123abc456def789'}},
-        },
-        'c1.contributors.ferda.name': {'value': {'type': 'StringReply', 'value': 'Ferda Mravenec '}},
-        'c2.user': {'value': {'type': 'ItemSelectReply', 'value': 'ferda'}},
-    }
+        }
+    )
+    replies = replies_model(
+        {
+            'c1.contributors': {'value': {'type': 'ItemListReply', 'value': ['ferda']}},
+            'c1.contributors.ferda.orcid': {
+                'value': {'type': 'IntegrationReply', 'value': {'type': 'PlainType', 'value': '123abc456def789'}},
+            },
+            'c1.contributors.ferda.name': {'value': {'type': 'StringReply', 'value': 'Ferda Mravenec '}},
+            'c2.user': {'value': {'type': 'ItemSelectReply', 'value': 'ferda'}},
+        }
+    )
 
-    assert parse_answer(replies['c2.user']['value'], km, replies=replies, question_path='c2.user') == 'Ferda Mravenec'
+    parsed = parse_answer(replies[p('c2.user')].value, km, replies=replies, question_path=p('c2.user'))
+
+    assert parsed == 'Ferda Mravenec'
 
 
 def test_parse_answer_item_select_reply_of_items_selecting_each_other_ends() -> None:
-    km = {
-        'entities': {
-            'questions': {
-                'list': {'questionType': 'ListQuestion', 'itemTemplateQuestionUuids': ['other']},
-                'other': {'questionType': 'ItemSelectQuestion', 'listQuestionUuid': 'list'},
+    km = km_model(
+        {
+            'entities': {
+                'questions': {
+                    'list': {'questionType': 'ListQuestion', 'itemTemplateQuestionUuids': ['other']},
+                    'other': {'questionType': 'ItemSelectQuestion', 'listQuestionUuid': 'list'},
+                },
             },
-        },
-    }
-    replies = {
-        'c1.list': {'value': {'type': 'ItemListReply', 'value': ['a', 'b']}},
-        'c1.list.a.other': {'value': {'type': 'ItemSelectReply', 'value': 'b'}},
-        'c1.list.b.other': {'value': {'type': 'ItemSelectReply', 'value': 'a'}},
-    }
+        }
+    )
+    replies = replies_model(
+        {
+            'c1.list': {'value': {'type': 'ItemListReply', 'value': ['a', 'b']}},
+            'c1.list.a.other': {'value': {'type': 'ItemSelectReply', 'value': 'b'}},
+            'c1.list.b.other': {'value': {'type': 'ItemSelectReply', 'value': 'a'}},
+        }
+    )
 
-    assert parse_answer(replies['c1.list.a.other']['value'], km, replies=replies, question_path='c1.list.a.other') == ''
+    parsed = parse_answer(replies[p('c1.list.a.other')].value, km, replies=replies, question_path=p('c1.list.a.other'))
+
+    assert parsed == ''
+
+
+_EMPTY_KM = km_model({})
 
 
 def _integration(value_type: str, value: str, raw: object = None) -> dict[str, Any]:
-    return {'type': 'IntegrationReply', 'value': {'type': value_type, 'value': value, 'raw': raw}}
+    return {'type': value_type, 'value': value, 'raw': raw}
 
 
 def test_parse_answer_integration_reply_is_its_rendered_text_without_markdown() -> None:
@@ -457,28 +483,33 @@ def test_parse_answer_integration_reply_is_its_rendered_text_without_markdown() 
         '([https://tools.ietf.org/html/rfc4180](https://tools.ietf.org/html/rfc4180), '
         '[DOI: 10.25504/FAIRsharing.1943d4](https://doi.org/10.25504/FAIRsharing.1943d4))\n'
     )
+    answer = reply_value(
+        'IntegrationReply', _integration('IntegrationType', rendered, {'name': 'Comma-separated Values'})
+    )
 
-    parsed = parse_answer(_integration('IntegrationType', rendered, {'name': 'Comma-separated Values'}), {})
+    parsed = parse_answer(answer, _EMPTY_KM)
 
     assert parsed == 'Comma-separated Values (https://tools.ietf.org/html/rfc4180, DOI: 10.25504/FAIRsharing.1943d4)'
 
 
 def test_parse_answer_legacy_integration_reply_is_its_rendered_text() -> None:
-    answer = {'type': 'IntegrationReply', 'value': {'type': 'IntegrationLegacyType', 'id': '1', 'value': '*Zenodo*'}}
+    answer = reply_value('IntegrationReply', {'type': 'IntegrationLegacyType', 'id': '1', 'value': '*Zenodo*'})
 
-    assert parse_answer(answer, {}) == 'Zenodo'
+    assert parse_answer(answer, _EMPTY_KM) == 'Zenodo'
 
 
 def test_parse_answer_integration_reply_keeps_single_underscores() -> None:
-    parsed = parse_answer(_integration('IntegrationType', '[my_dataset_v2](https://example.org/a_b_c)', {}), {})
+    answer = reply_value(
+        'IntegrationReply', _integration('IntegrationType', '[my_dataset_v2](https://example.org/a_b_c)', {})
+    )
 
-    assert parsed == 'my_dataset_v2'
+    assert parse_answer(answer, _EMPTY_KM) == 'my_dataset_v2'
 
 
 def test_parse_answer_plain_integration_reply_is_the_users_text() -> None:
-    answer = {'type': 'IntegrationReply', 'value': {'type': 'PlainType', 'value': 'potato **format**'}}
+    answer = reply_value('IntegrationReply', {'type': 'PlainType', 'value': 'potato **format**'})
 
-    assert parse_answer(answer, {}) == 'potato **format**'
+    assert parse_answer(answer, _EMPTY_KM) == 'potato **format**'
 
 
 async def test_run_renders_parent_and_leaf_sections() -> None:
@@ -495,7 +526,7 @@ async def test_run_renders_parent_and_leaf_sections() -> None:
                     title='Leaf',
                     assignments={
                         'itemQ': {
-                            'question_path': 'ch.itemQ',
+                            'question_path': p('ch.itemQ'),
                             'question_title': 'Item',
                             'question_text': 'Item text',
                             'children': {},
@@ -505,9 +536,11 @@ async def test_run_renders_parent_and_leaf_sections() -> None:
             ],
         ),
     ]
-    replies = {
-        'ch.itemQ': {'value': {'type': 'AnswerReply', 'value': 'yes'}},
-    }
+    replies = replies_model(
+        {
+            'ch.itemQ': {'value': {'type': 'AnswerReply', 'value': 'yes'}},
+        }
+    )
 
     result = await component.run_async(
         replies=replies,
@@ -541,7 +574,7 @@ async def test_run_uses_cover_page_assignments_regardless_of_title(nested: bool)
             title='Research overview',
             assignments={
                 'itemQ': {
-                    'question_path': 'ch.itemQ',
+                    'question_path': p('ch.itemQ'),
                     'question_title': 'Item',
                     'question_text': 'Item text',
                     'children': {},
@@ -555,7 +588,7 @@ async def test_run_uses_cover_page_assignments_regardless_of_title(nested: bool)
             title='Projects',
             assignments={
                 'itemQ': {
-                    'question_path': 'ch.itemQ',
+                    'question_path': p('ch.itemQ'),
                     'question_title': 'Item',
                     'question_text': 'Item text',
                     'children': {},
@@ -565,7 +598,7 @@ async def test_run_uses_cover_page_assignments_regardless_of_title(nested: bool)
     ]
     if nested:
         cover_page_assignments = [SectionAssignment(id=uuid.uuid4(), title='Overview', children=cover_page_assignments)]
-    replies = {'ch.itemQ': {'value': {'type': 'AnswerReply', 'value': 'yes'}}}
+    replies = replies_model({'ch.itemQ': {'value': {'type': 'AnswerReply', 'value': 'yes'}}})
 
     result = await component.run_async(
         replies=replies,
@@ -610,7 +643,7 @@ async def test_run_without_cover_page_only_generates_the_document() -> None:
                 title='Document section',
                 assignments={
                     'itemQ': {
-                        'question_path': 'ch.itemQ',
+                        'question_path': p('ch.itemQ'),
                         'question_title': 'Item',
                         'question_text': 'Item text',
                         'children': {},
@@ -619,7 +652,7 @@ async def test_run_without_cover_page_only_generates_the_document() -> None:
             ),
         ]
     )
-    replies = {'ch.itemQ': {'value': {'type': 'AnswerReply', 'value': 'yes'}}}
+    replies = replies_model({'ch.itemQ': {'value': {'type': 'AnswerReply', 'value': 'yes'}}})
 
     result = await component.run_async(
         replies=replies,
@@ -676,7 +709,7 @@ async def test_cover_page_uses_separate_generator_and_keeps_english_labels():
             title='Research overview',
             assignments={
                 'itemQ': {
-                    'question_path': 'ch.itemQ',
+                    'question_path': p('ch.itemQ'),
                     'question_title': 'Item',
                     'question_text': 'Item text',
                     'children': {},
@@ -686,7 +719,7 @@ async def test_cover_page_uses_separate_generator_and_keeps_english_labels():
     ]
     original = deepcopy(cover_page_assignments)
     result = await component.run_async(
-        replies={'ch.itemQ': {'value': {'type': 'AnswerReply', 'value': 'yes'}}},
+        replies=replies_model({'ch.itemQ': {'value': {'type': 'AnswerReply', 'value': 'yes'}}}),
         km=_km_fixture(),
         questionnaire_detail=_questionnaire_detail_fixture(),
         assignments=[*cover_page_assignments, SectionAssignment(id=uuid.uuid4(), title='Research overview').to_dict()],
@@ -733,7 +766,7 @@ async def test_czech_pipeline_generates_cover_and_body_in_czech():
         title='Projects',
         assignments={
             'itemQ': {
-                'question_path': 'ch.itemQ',
+                'question_path': p('ch.itemQ'),
                 'question_title': 'Item',
                 'question_text': 'Item text',
                 'children': {},
@@ -741,7 +774,7 @@ async def test_czech_pipeline_generates_cover_and_body_in_czech():
         },
     ).to_dict()
     result = await generator.run_async(
-        replies={'ch.itemQ': {'value': {'type': 'AnswerReply', 'value': 'yes'}}},
+        replies=replies_model({'ch.itemQ': {'value': {'type': 'AnswerReply', 'value': 'yes'}}}),
         km=_km_fixture(),
         questionnaire_detail=_questionnaire_detail_fixture(),
         assignments=[assignment, assignment],

@@ -1,5 +1,4 @@
 import logging
-from typing import Any
 
 from ai_document_plugin_service.ai.assignment.types import (
     AssignmentQuestionNode,
@@ -8,6 +7,8 @@ from ai_document_plugin_service.ai.assignment.types import (
     SectionQuestionPaths,
     SectionRecord,
 )
+from ai_document_plugin_service.ai.knowledgemodel.km_lookup import parse_uuid
+from ai_document_plugin_service.dsw.models import Chapter, KnowledgeModel, Question
 
 logger = logging.getLogger(__name__)
 
@@ -15,7 +16,7 @@ logger = logging.getLogger(__name__)
 def convert_mappings_to_assignment_tree_recursive(
     sections: list[SectionRecord],
     section_id_to_paths: SectionQuestionPaths,
-    km: dict[str, Any],
+    km: KnowledgeModel,
 ) -> list[SectionAssignment]:
     """Convert flat leaf assignments into the section hierarchy."""
     result: list[SectionAssignment] = []
@@ -61,16 +62,19 @@ def collect_leaf_question_paths(assignments: list[SectionAssignment]) -> Section
     return paths
 
 
-def _path_exists_in_km(segments: list[str], km: dict[str, Any]) -> bool:
-    entities = km['entities']
+def _path_exists_in_km(segments: list[str], km: KnowledgeModel) -> bool:
+    entities = km.entities
     last_index = len(segments) - 1
     for index, segment in enumerate(segments):
         if segment == '*':
             continue
-        if index == 0:
-            found = segment in entities['chapters']
+        uuid = parse_uuid(segment)
+        if uuid is None:
+            found = False
+        elif index == 0:
+            found = uuid in entities.chapters
         else:
-            found = segment in entities['questions'] or (index < last_index and segment in entities['answers'])
+            found = uuid in entities.questions or (index < last_index and uuid in entities.answers)
         if not found:
             return False
     return True
@@ -78,7 +82,7 @@ def _path_exists_in_km(segments: list[str], km: dict[str, Any]) -> bool:
 
 def expand_assignment_paths(
     mappings: list[str],
-    km: dict[str, Any],
+    km: KnowledgeModel,
 ) -> AssignmentTree:
     """Decompose flat dot-separated assignment paths into nested question nodes.
 
@@ -87,8 +91,8 @@ def expand_assignment_paths(
     between projects whose KMs can differ.
     """
     root: AssignmentTree = {}
-    km_questions = km['entities']['questions']
-    km_chapters = km['entities']['chapters']
+    km_questions = km.entities.questions
+    km_chapters = km.entities.chapters
 
     for path in mappings:
         segments = path.split('.')
@@ -106,18 +110,21 @@ def expand_assignment_paths(
 
             if segment not in current:
                 full_path = '.'.join(prefix_parts)
-                if i == 0:
-                    question_data = km_chapters[prefix_parts[0]]
-                elif prefix_parts[-1] in km_questions:
-                    question_data = km_questions[prefix_parts[-1]]
+                # _path_exists_in_km checked that every segment but * is a UUID of the knowledge model.
+                uuid = parse_uuid(segment)
+                question_data: Chapter | Question
+                if i == 0 and uuid is not None:
+                    question_data = km_chapters[uuid]
+                elif uuid is not None and uuid in km_questions:
+                    question_data = km_questions[uuid]
                 else:
                     # An answer segment, which has no node of its own.
                     continue
 
                 node: AssignmentQuestionNode = {
                     'question_path': full_path,
-                    'question_title': question_data['title'],
-                    'question_text': question_data['text'],
+                    'question_title': question_data.title,
+                    'question_text': question_data.text,
                     'children': {},
                 }
                 if is_leaf:

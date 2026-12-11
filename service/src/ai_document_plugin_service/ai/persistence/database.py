@@ -822,7 +822,7 @@ class PostgresDB(Database):
             {
                 'run_id': run_id,
                 'path': reply.path,
-                'value': reply.value,
+                'value': reply.value_json(),
                 'display_text': reply.display_text,
             }
             for reply in replies
@@ -840,7 +840,7 @@ class PostgresDB(Database):
             result = await connection.execute(statement)
             rows = result.fetchall()
 
-        return [StoredReply(path=row.path, value=row.value, display_text=row.display_text) for row in rows]
+        return [StoredReply.from_json(row.path, row.value, row.display_text) for row in rows]
 
     async def get_generation(
         self,

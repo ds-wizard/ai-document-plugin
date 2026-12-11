@@ -2,7 +2,7 @@
 
 A reply value is what DSW sends as a reply's ``value``: ``{type, value}``, where ``type`` says what it is (see
 the DSW document context schema). Replies that refer to other replies (item select, list items) are looked up in
-``values``: the reply values of the questionnaire by path.
+``replies``: the questionnaire's replies by path, see ``Replies``.
 """
 
 import logging
@@ -14,6 +14,9 @@ from markdown_it import MarkdownIt
 from ai_document_plugin_service.ai.knowledgemodel.list_items import find_list_path
 
 logger = logging.getLogger(__name__)
+
+type Replies = Mapping[str, Mapping[str, Any]]
+"""The questionnaire's replies by path, as DSW sends them: ``{path: {'value': {type, value}, ...}}``."""
 
 
 class _TextMarkdown(MarkdownIt):
@@ -90,7 +93,7 @@ def _describe_choices(answer: dict[str, Any], km: dict[str, Any]) -> str:
 
 def item_title(
     km: dict[str, Any],
-    values: Mapping[str, Any],
+    replies: Replies,
     list_path: str,
     item_uuid: str,
     *,
@@ -111,10 +114,10 @@ def item_title(
     list_question = km.get('entities', {}).get('questions', {}).get(list_path.rsplit('.', 1)[-1], {})
     for template_uuid in list_question.get('itemTemplateQuestionUuids', []):
         path = f'{item_path}.{template_uuid}'
-        value = values.get(path)
+        value = (replies.get(path) or {}).get('value')
         if not isinstance(value, dict):
             continue
-        text = describe_reply(value, km, values, path, with_advice=with_advice, seen=seen)
+        text = describe_reply(value, km, replies, path, with_advice=with_advice, seen=seen)
         if text and text.strip():
             return text.strip()
     return ''
@@ -123,7 +126,7 @@ def item_title(
 def _describe_selected_item(
     answer: dict[str, Any],
     km: dict[str, Any],
-    values: Mapping[str, Any],
+    replies: Replies,
     path: str | None,
     *,
     with_advice: bool,
@@ -137,16 +140,17 @@ def _describe_selected_item(
     list_question_uuid = question.get('listQuestionUuid') if question is not None else None
     if not list_question_uuid:
         return ''
-    list_path = find_list_path(list_question_uuid, item_uuid, values.items())
+    values = ((reply_path, reply.get('value')) for reply_path, reply in replies.items())
+    list_path = find_list_path(list_question_uuid, item_uuid, values)
     if list_path is None:
         return ''
-    return item_title(km, values, list_path, item_uuid, with_advice=with_advice, seen=seen)
+    return item_title(km, replies, list_path, item_uuid, with_advice=with_advice, seen=seen)
 
 
 def describe_reply(  # ruff: ignore[too-many-return-statements]
     answer: dict[str, Any],
     km: dict[str, Any],
-    values: Mapping[str, Any] | None = None,
+    replies: Replies | None = None,
     path: str | None = None,
     *,
     with_advice: bool = True,
@@ -161,7 +165,7 @@ def describe_reply(  # ruff: ignore[too-many-return-statements]
         RuntimeError: If the reply type is unknown.
     """
     answer_type = answer['type']
-    values = values or {}
+    replies = replies or {}
 
     if answer_type == 'AnswerReply':
         return _describe_answer(answer, km, with_advice=with_advice)
@@ -174,7 +178,7 @@ def describe_reply(  # ruff: ignore[too-many-return-statements]
     if answer_type == 'StringReply':
         return answer['value']
     if answer_type == 'ItemSelectReply':
-        return _describe_selected_item(answer, km, values, path, with_advice=with_advice, seen=seen)
+        return _describe_selected_item(answer, km, replies, path, with_advice=with_advice, seen=seen)
     if answer_type == 'FileReply':
         logger.debug('Skipping unsupported answer type %s', answer_type)
         return ''
@@ -187,9 +191,8 @@ def describe_reply(  # ruff: ignore[too-many-return-statements]
 def parse_answer(
     answer: dict[str, Any],
     km: dict[str, Any],
-    replies: dict[str, Any] | None = None,
+    replies: Replies | None = None,
     question_path: str | None = None,
 ) -> str | None:
-    """A reply value as text for the LLM. ``replies`` are the questionnaire's replies as DSW sends them."""
-    values = {path: reply.get('value') for path, reply in (replies or {}).items()}
-    return describe_reply(answer, km, values, question_path)
+    """A reply value as text for the LLM."""
+    return describe_reply(answer, km, replies, question_path)

@@ -11,7 +11,7 @@ from ai_document_plugin_service.ai.knowledgemodel.questionnaire_snapshot import 
     entity_label,
 )
 from ai_document_plugin_service.ai.knowledgemodel.reachable_replies import child_questions
-from ai_document_plugin_service.ai.knowledgemodel.reply_text import describe_reply, item_title
+from ai_document_plugin_service.ai.knowledgemodel.reply_text import Replies, describe_reply, item_title
 
 MAX_ITEM_TITLE_LENGTH = 80
 REMOVED_OPTION = '(removed option)'
@@ -106,8 +106,8 @@ def change_tree(stored: Iterable[StoredReply], current_detail: dict[str, Any]) -
         old,
         new,
         {change.path: change for change in diff_replies(old.values(), current)},
-        _values(old),
-        _values(new),
+        _as_replies(old),
+        _as_replies(new),
     )
 
     tree = [node for chapter_uuid in km['chapterUuids'] if (node := walk.chapter(chapter_uuid)) is not None]
@@ -137,8 +137,8 @@ class _Walk:
     old: Mapping[str, StoredReply]
     new: Mapping[str, StoredReply]
     changes: Mapping[str, ReplyChange]
-    old_values: Mapping[str, Any]
-    new_values: Mapping[str, Any]
+    old_replies: Replies
+    new_replies: Replies
 
     def chapter(self, chapter_uuid: str) -> ChangeNode | None:
         chapter = self.km['entities']['chapters'].get(chapter_uuid, {})
@@ -200,7 +200,7 @@ class _Walk:
                 NodeKind.ITEM,
                 _item_title(
                     self.km,
-                    self.new_values if item_uuid in current_items else self.old_values,
+                    self.new_replies if item_uuid in current_items else self.old_replies,
                     list_path,
                     item_uuid,
                 ),
@@ -219,8 +219,8 @@ class _Walk:
     def value_change(self, change: ReplyChange) -> ValueChange:
         return ValueChange(
             kind=change.kind,
-            old_value=_describe_value(change.old, self.km, self.old_values) if change.old is not None else None,
-            new_value=_describe_value(change.new, self.km, self.new_values) if change.new is not None else None,
+            old_value=_describe_value(change.old, self.km, self.old_replies) if change.old is not None else None,
+            new_value=_describe_value(change.new, self.km, self.new_replies) if change.new is not None else None,
         )
 
 
@@ -238,9 +238,9 @@ def _question_title(km: dict[str, Any], path: str) -> str | None:
     return _questions(km).get(path.rsplit('.', 1)[-1], {}).get('title')
 
 
-def _values(replies: Mapping[str, StoredReply]) -> dict[str, Any]:
-    """The reply values by path, as ``reply_text`` reads them."""
-    return {path: reply.value for path, reply in replies.items()}
+def _as_replies(replies: Mapping[str, StoredReply]) -> Replies:
+    """Stored replies in the shape DSW sends them, as ``reply_text`` reads them."""
+    return {path: {'value': reply.value} for path, reply in replies.items()}
 
 
 def _short_title(text: str) -> str:
@@ -250,9 +250,9 @@ def _short_title(text: str) -> str:
     return title
 
 
-def _item_title(km: dict[str, Any], values: Mapping[str, Any], list_path: str, item_uuid: str) -> str:
+def _item_title(km: dict[str, Any], replies: Replies, list_path: str, item_uuid: str) -> str:
     """An item has no title of its own: it is its reply to the first question of the list's item template."""
-    return _short_title(item_title(km, values, list_path, item_uuid, with_advice=False)) or UNTITLED_ITEM
+    return _short_title(item_title(km, replies, list_path, item_uuid, with_advice=False)) or UNTITLED_ITEM
 
 
 def _answer_label(reply: StoredReply, km: dict[str, Any]) -> str:
@@ -264,14 +264,14 @@ def _strings(raw: object) -> list[str]:
     return [value for value in raw if isinstance(value, str)] if isinstance(raw, list) else []
 
 
-def _describe_value(reply: StoredReply, km: dict[str, Any], values: Mapping[str, Any]) -> str:
+def _describe_value(reply: StoredReply, km: dict[str, Any], replies: Replies) -> str:
     if reply.reply_type == 'AnswerReply':
         return _answer_label(reply, km)
     if reply.reply_type == 'MultiChoiceReply':
         return _describe_choices(reply, km)
     if reply.reply_type == 'ItemListReply':
-        return ', '.join(_item_title(km, values, reply.path, item_uuid) for item_uuid in _strings(reply.raw))
-    text = describe_reply(reply.value, km, values, reply.path, with_advice=False) or ''
+        return ', '.join(_item_title(km, replies, reply.path, item_uuid) for item_uuid in _strings(reply.raw))
+    text = describe_reply(reply.value, km, replies, reply.path, with_advice=False) or ''
     if reply.reply_type == 'ItemSelectReply':
         return _short_title(text) or UNTITLED_ITEM
     return text

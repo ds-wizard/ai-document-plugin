@@ -11,7 +11,7 @@ from ai_document_plugin_service.ai.generation.dmp_generator_component import (
     DmpGeneratorComponent,
 )
 from ai_document_plugin_service.ai.generation.llm import GenerationLLM
-from ai_document_plugin_service.ai.generation.parse_answers import parse_answer
+from ai_document_plugin_service.ai.knowledgemodel.reply_text import parse_answer
 from ai_document_plugin_service.cover_page.cover_page_definition import (
     cover_page_assignment_field_labels,
 )
@@ -316,7 +316,12 @@ def test_parse_answer_item_select_reply_returns_selected_item_value() -> None:
     km = {
         'entities': {
             'questions': {
-                'listQ': {'questionType': 'ListQuestion', 'title': 'Languages', 'text': 'List languages'},
+                'listQ': {
+                    'questionType': 'ListQuestion',
+                    'title': 'Languages',
+                    'text': 'List languages',
+                    'itemTemplateQuestionUuids': ['languageQ', 'levelQ'],
+                },
                 'selectQ': {
                     'questionType': 'ItemSelectQuestion',
                     'listQuestionUuid': 'listQ',
@@ -377,7 +382,7 @@ def test_parse_answer_item_select_reply_finds_a_list_outside_its_own_parent() ->
     km = {
         'entities': {
             'questions': {
-                'listQ': {'questionType': 'ListQuestion'},
+                'listQ': {'questionType': 'ListQuestion', 'itemTemplateQuestionUuids': ['nameQ']},
                 'nameQ': {'questionType': 'ValueQuestion'},
                 'selectQ': {'questionType': 'ItemSelectQuestion', 'listQuestionUuid': 'listQ'},
             },
@@ -398,6 +403,60 @@ def test_parse_answer_item_select_reply_finds_a_list_outside_its_own_parent() ->
     )
 
     assert parsed == 'Alice'
+
+
+def test_parse_answer_item_select_reply_takes_the_first_template_question_not_the_first_reply() -> None:
+    km = {
+        'entities': {
+            'questions': {
+                'contributors': {'questionType': 'ListQuestion', 'itemTemplateQuestionUuids': ['name', 'orcid']},
+                'name': {'questionType': 'ValueQuestion'},
+                'orcid': {'questionType': 'IntegrationQuestion'},
+                'user': {'questionType': 'ItemSelectQuestion', 'listQuestionUuid': 'contributors'},
+            },
+        },
+    }
+    replies = {
+        'c1.contributors': {'value': {'type': 'ItemListReply', 'value': ['ferda']}},
+        'c1.contributors.ferda.orcid': {
+            'value': {'type': 'IntegrationReply', 'value': {'type': 'PlainType', 'value': '123abc456def789'}},
+        },
+        'c1.contributors.ferda.name': {'value': {'type': 'StringReply', 'value': 'Ferda Mravenec '}},
+        'c2.user': {'value': {'type': 'ItemSelectReply', 'value': 'ferda'}},
+    }
+
+    assert parse_answer(replies['c2.user']['value'], km, replies=replies, question_path='c2.user') == 'Ferda Mravenec'
+
+
+def test_parse_answer_item_select_reply_of_items_selecting_each_other_ends() -> None:
+    km = {
+        'entities': {
+            'questions': {
+                'list': {'questionType': 'ListQuestion', 'itemTemplateQuestionUuids': ['other']},
+                'other': {'questionType': 'ItemSelectQuestion', 'listQuestionUuid': 'list'},
+            },
+        },
+    }
+    replies = {
+        'c1.list': {'value': {'type': 'ItemListReply', 'value': ['a', 'b']}},
+        'c1.list.a.other': {'value': {'type': 'ItemSelectReply', 'value': 'b'}},
+        'c1.list.b.other': {'value': {'type': 'ItemSelectReply', 'value': 'a'}},
+    }
+
+    assert parse_answer(replies['c1.list.a.other']['value'], km, replies=replies, question_path='c1.list.a.other') == ''
+
+
+def test_parse_answer_integration_reply_without_a_url_leaves_out_images() -> None:
+    answer = {
+        'type': 'IntegrationReply',
+        'value': {
+            'type': 'IntegrationType',
+            'value': '![Logo](data:image/svg+xml;base64,abc) **CSV**',
+            'raw': {'id': 1},
+        },
+    }
+
+    assert parse_answer(answer, {'entities': {}}) == '{"id": 1} **CSV**'
 
 
 def test_parse_answer_integration_reply_returns_first_raw_and_url() -> None:

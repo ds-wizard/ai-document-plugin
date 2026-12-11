@@ -2,7 +2,7 @@ import logging
 
 from haystack import component
 
-from ai_document_plugin_service.ai.generation.parse_answers import get_km_entity
+from ai_document_plugin_service.ai.knowledgemodel.reply_text import get_km_entity
 from ai_document_plugin_service.ai.knowledgemodel.types import (
     Chapter,
     Choice,

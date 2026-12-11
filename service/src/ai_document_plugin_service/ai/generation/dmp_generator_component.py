@@ -17,8 +17,8 @@ from ai_document_plugin_service.ai.common.types import AssignmentStats
 from ai_document_plugin_service.ai.generation.llm import (
     GenerationLLM,
 )
-from ai_document_plugin_service.ai.generation.parse_answers import parse_answer
 from ai_document_plugin_service.ai.knowledgemodel.reachable_replies import reachable_replies
+from ai_document_plugin_service.ai.knowledgemodel.reply_text import parse_answer
 from ai_document_plugin_service.cover_page.cover_page_renderer import CoverPageRenderer
 from ai_document_plugin_service.cover_page.cover_page_resolvers import CoverDataSources
 

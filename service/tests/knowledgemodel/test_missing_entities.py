@@ -2,8 +2,8 @@ import logging
 
 import pytest
 
-from ai_document_plugin_service.ai.generation.parse_answers import parse_answer
 from ai_document_plugin_service.ai.knowledgemodel.parser_component import ParserComponent
+from ai_document_plugin_service.ai.knowledgemodel.reply_text import parse_answer
 from ai_document_plugin_service.ai.knowledgemodel.types import (
     Chapter,
     ListQuestion,
@@ -107,19 +107,19 @@ def test_missing_reply_entities_are_skipped(km, caplog, reply_type, collection, 
     assert deleted_uuid in caplog.records[0].message
 
 
-def test_item_select_skips_missing_question_and_uses_next_value(km, caplog):
+def test_item_select_uses_the_first_answered_template_question(km, caplog):
     km['entities']['questions']['select'] = {'questionType': 'ItemSelectQuestion', 'listQuestionUuid': 'list'}
+    km['entities']['questions']['list']['itemTemplateQuestionUuids'] = ['missing-question', 'value']
     answer = {'type': 'ItemSelectReply', 'value': 'item'}
     replies = {
         'chapter.select': {'value': answer},
         'chapter.list': {'value': {'type': 'ItemListReply', 'value': ['item']}},
-        'chapter.list.item.absent': {'value': {'type': 'StringReply', 'value': 'Ignore'}},
+        'chapter.list.item.other': {'value': {'type': 'StringReply', 'value': 'Ignore'}},
         'chapter.list.item.value': {'value': {'type': 'StringReply', 'value': 'Keep'}},
     }
     with caplog.at_level(logging.WARNING):
         assert parse_answer(answer, km, replies, 'chapter.select') == 'Keep'
-    assert len(caplog.records) == 1
-    assert 'absent' in caplog.records[0].message
+    assert not caplog.records
 
 
 def test_item_select_with_missing_own_question(km, caplog):

@@ -3,17 +3,17 @@
 One row per reply with its value as DSW sends it (see questionnaire_snapshot), so that what changed in the
 questionnaire since the run can be told. Existing runs have no rows; generation.source_event_uuid being NULL marks them.
 
-Revision ID: 20261120_02
-Revises: 20261120_01
-Create Date: 2026-11-20 00:00:00
+Revision ID: 20261211_01
+Revises: 20261120_01, 20261202_01
+Create Date: 2026-12-11 00:00:00
 """
 
 import sqlalchemy as sa
 from alembic import context, op
 from sqlalchemy.dialects import postgresql
 
-revision = '20261120_02'
-down_revision = '20261120_01'
+revision = '20261211_01'
+down_revision = ('20261120_01', '20261202_01')
 branch_labels = None
 depends_on = None
 

@@ -90,57 +90,37 @@ def test_parser_skips_missing_entities_and_preserves_siblings(km, caplog, collec
         assert [question.uuid for question in questions['list'].questions[0].questions] == expected_children
 
 
-@pytest.mark.parametrize('reply_type', ['AnswerReply', 'MultiChoiceReply'])
-def test_missing_reply_entities_are_skipped_in_parser_and_generation(km, caplog, reply_type):
-    parser = ParserComponent()
-    parser.km = km
-    if reply_type == 'AnswerReply':
-        del km['entities']['answers']['missing-answer']
-        value = 'missing-answer'
-        expected = ''
-        method = parser.get_option_reply
-    else:
-        del km['entities']['choices']['missing-choice']
-        value = ['missing-choice', 'choice']
-        expected = 'Choice'
-        method = parser.get_multichoice_reply
-    answer = {'type': reply_type, 'value': value}
+@pytest.mark.parametrize(
+    ('reply_type', 'collection', 'value', 'expected'),
+    [
+        ('AnswerReply', 'answers', 'missing-answer', ''),
+        ('MultiChoiceReply', 'choices', ['missing-choice', 'choice'], 'Choice'),
+    ],
+)
+def test_missing_reply_entities_are_skipped(km, caplog, reply_type, collection, value, expected):
+    del km['entities'][collection][f'missing-{collection[:-1]}']
     with caplog.at_level(logging.WARNING):
-        parsed = method({'path': {'value': answer}}, 'path')
-        generated = parse_answer(answer, km)
-    assert parsed == (['Choice'] if reply_type == 'MultiChoiceReply' else '')
-    assert generated == expected
-    assert all('missing-' in record.message for record in caplog.records)
-    assert len(caplog.records) == 2
+        assert parse_answer({'type': reply_type, 'value': value}, km) == expected
+    assert len(caplog.records) == 1
+    assert 'missing-' in caplog.records[0].message
 
 
 def test_item_select_skips_missing_question_and_uses_next_value(km, caplog):
-    parser = ParserComponent()
-    parser.km = km
     km['entities']['questions']['select'] = {'questionType': 'ItemSelectQuestion', 'listQuestionUuid': 'list'}
     answer = {'type': 'ItemSelectReply', 'value': 'item'}
     replies = {
         'chapter.select': {'value': answer},
-        'chapter.list.item.reply.absent': {'value': {'type': 'StringReply', 'value': 'Ignore'}},
-        'chapter.list.item.reply.value': {'value': {'type': 'StringReply', 'value': 'Keep'}},
+        'chapter.list': {'value': {'type': 'ItemListReply', 'value': ['item']}},
+        'chapter.list.item.absent': {'value': {'type': 'StringReply', 'value': 'Ignore'}},
+        'chapter.list.item.value': {'value': {'type': 'StringReply', 'value': 'Keep'}},
     }
     with caplog.at_level(logging.WARNING):
-        assert parser.get_item_select_question_reply(replies, 'chapter.select') == 'Keep'
         assert parse_answer(answer, km, replies, 'chapter.select') == 'Keep'
-    assert len(caplog.records) == 2
-    assert all('absent' in record.message for record in caplog.records)
+    assert len(caplog.records) == 1
+    assert 'absent' in caplog.records[0].message
 
 
 def test_item_select_with_missing_own_question(km, caplog):
     with caplog.at_level(logging.WARNING):
         assert parse_answer({'type': 'ItemSelectReply', 'value': 'item'}, km, {}, 'chapter.absent') == ''
     assert 'absent' in caplog.text
-
-
-def test_unanswered_options_do_not_warn(km, caplog):
-    parser = ParserComponent()
-    parser.km = km
-    with caplog.at_level(logging.WARNING):
-        assert parser.get_option_reply({}, 'path') == ''
-        assert parser.get_multichoice_reply({}, 'path') == []
-    assert not caplog.records

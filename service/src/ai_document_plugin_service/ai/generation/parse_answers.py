@@ -145,8 +145,13 @@ def _parse_item_select_reply(
     if list_path is None:
         return ''
 
+    return _first_item_value(km, replies, f'{list_path}.{selected_item_uuid}.')
+
+
+def _first_item_value(km: dict[str, Any], replies: dict[str, Any], item_path_prefix: str) -> str:
+    """The first non-empty value or integration reply among the item's replies, used as the item's name."""
     for reply_path, reply_payload in replies.items():
-        if not reply_path.startswith(f'{list_path}.{selected_item_uuid}.'):
+        if not reply_path.startswith(item_path_prefix):
             continue
 
         reply_question_uuid = reply_path.rsplit('.', 1)[-1]

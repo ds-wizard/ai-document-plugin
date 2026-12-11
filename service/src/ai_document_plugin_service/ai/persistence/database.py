@@ -840,10 +840,7 @@ class PostgresDB(Database):
             result = await connection.execute(statement)
             rows = result.fetchall()
 
-        return [
-            StoredReply(path=row.path, value=row.value, display_text=row.display_text)
-            for row in rows
-        ]
+        return [StoredReply(path=row.path, value=row.value, display_text=row.display_text) for row in rows]
 
     async def get_generation(
         self,

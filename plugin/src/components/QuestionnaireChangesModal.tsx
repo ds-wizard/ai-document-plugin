@@ -2,11 +2,12 @@ import { Alert } from '@ds-wizard/plugin-sdk/ui/Alert'
 import { AsyncBlock } from '@ds-wizard/plugin-sdk/ui/AsyncBlock'
 import { Button } from '@ds-wizard/plugin-sdk/ui/Button'
 import { Muted, VisuallyHidden } from '@ds-wizard/plugin-sdk/ui/Text'
-import { useEffect, useState } from 'react'
+import { createContext, useContext, useEffect, useState } from 'react'
 
 import { getQuestionnaireChanges } from '@/client'
 import { Modal } from '@/components/Modal'
 import styles from '@/components/QuestionnaireChangesModal.module.css'
+import { questionUrl } from '@/question-link'
 import type {
     QuestionnaireChangeNode,
     QuestionnaireChangesResponse,
@@ -15,7 +16,31 @@ import type {
 
 type QuestionnaireChangesModalProps = {
     runId: string
+    projectUuid: string
     onClose: () => void
+}
+
+/** The project whose questions the tree links to. */
+const ProjectUuidContext = createContext<string | null>(null)
+
+/** A title in the tree as a link that opens its chapter, question or item in the questionnaire, in a new tab. */
+function TitleLink({ path, title }: { path: string; title: string }) {
+    const projectUuid = useContext(ProjectUuidContext)
+    if (!projectUuid) return <>{title}</>
+
+    return (
+        <a
+            className={styles.titleLink}
+            href={questionUrl(projectUuid, path)}
+            target="_blank"
+            rel="noopener noreferrer"
+            title="Open in the questionnaire"
+        >
+            {title}
+            <i className={`fas fa-external-link-alt ${styles.linkIcon}`} aria-hidden="true" />
+            <VisuallyHidden> (opens in a new tab)</VisuallyHidden>
+        </a>
+    )
 }
 
 type LoadState =
@@ -57,10 +82,13 @@ function ChangeValues({ change }: { change: QuestionnaireValueChange }) {
 }
 
 function TreeNode({ node }: { node: QuestionnaireChangeNode }) {
+    const title = node.title ?? UNTITLED[node.kind]
     return (
         <li className={styles.node}>
             <div className={styles.line}>
-                <span className={styles[node.kind]}>{node.title ?? UNTITLED[node.kind]}</span>
+                <span className={styles[node.kind]}>
+                    {node.reachable ? <TitleLink path={node.path} title={title} /> : title}
+                </span>
                 {node.change ? (
                     <ChangeValues change={node.change} />
                 ) : (
@@ -117,7 +145,11 @@ function ChangesContent({ data }: { data: QuestionnaireChangesResponse }) {
 }
 
 /** Lists the answers that differ between a generation and the questionnaire as it is now. */
-export function QuestionnaireChangesModal({ runId, onClose }: QuestionnaireChangesModalProps) {
+export function QuestionnaireChangesModal({
+    runId,
+    projectUuid,
+    onClose,
+}: QuestionnaireChangesModalProps) {
     const [state, setState] = useState<LoadState>({ status: 'loading' })
 
     useEffect(() => {
@@ -162,7 +194,11 @@ export function QuestionnaireChangesModal({ runId, onClose }: QuestionnaireChang
                 loadingLabel="Loading changes..."
                 error={state.status === 'failed' ? state.message : undefined}
             >
-                {state.status === 'ready' && <ChangesContent data={state.data} />}
+                {state.status === 'ready' && (
+                    <ProjectUuidContext.Provider value={projectUuid}>
+                        <ChangesContent data={state.data} />
+                    </ProjectUuidContext.Provider>
+                )}
             </AsyncBlock>
         </Modal>
     )

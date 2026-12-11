@@ -3,8 +3,7 @@
 from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from enum import StrEnum
-from itertools import starmap
-from typing import Any
+from typing import Any, NamedTuple
 
 from ai_document_plugin_service.ai.knowledgemodel.questionnaire_snapshot import (
     StoredReply,
@@ -63,6 +62,9 @@ class ChangeNode:
     # so the change says which answer each belongs to.
     answer: str | None = None
     children: tuple['ChangeNode', ...] = ()
+    # Whether the questionnaire has this node now. Not, e.g., for the follow-ups of an answer since changed, the
+    # questions of a deleted item, or what the knowledge model no longer has.
+    reachable: bool = False
 
 
 def diff_replies(old: Iterable[StoredReply], new: Iterable[StoredReply]) -> list[ReplyChange]:
@@ -120,6 +122,15 @@ def change_tree(stored: Iterable[StoredReply], current_detail: dict[str, Any]) -
     return tree
 
 
+class _QuestionAt(NamedTuple):
+    """A question at one place in the questionnaire."""
+
+    uuid: str
+    path: str
+    # Whether the questionnaire has the question there now, see ChangeNode.reachable.
+    reachable: bool
+
+
 @dataclass(frozen=True)
 class _Walk:
     km: dict[str, Any]
@@ -132,27 +143,37 @@ class _Walk:
     def chapter(self, chapter_uuid: str) -> ChangeNode | None:
         chapter = self.km['entities']['chapters'].get(chapter_uuid, {})
         question_uuids = chapter.get('questionUuids', [])
-        children = self._question_nodes((uuid, f'{chapter_uuid}.{uuid}') for uuid in question_uuids)
-        return ChangeNode(chapter_uuid, NodeKind.CHAPTER, chapter.get('title'), children=children) if children else None
+        children = self._question_nodes(
+            _QuestionAt(uuid, f'{chapter_uuid}.{uuid}', reachable=True) for uuid in question_uuids
+        )
+        if not children:
+            return None
+        return ChangeNode(chapter_uuid, NodeKind.CHAPTER, chapter.get('title'), children=children, reachable=True)
 
-    def _question_nodes(self, questions: Iterable[tuple[str, str]]) -> tuple[ChangeNode, ...]:
-        nodes = starmap(self._question, questions)
+    def _question_nodes(self, questions: Iterable[_QuestionAt]) -> tuple[ChangeNode, ...]:
+        nodes = map(self._question, questions)
         return tuple(node for node in nodes if node is not None)
 
-    def _question(self, question_uuid: str, path: str) -> ChangeNode | None:
+    def _question(self, at: _QuestionAt) -> ChangeNode | None:
         """The question with the changes under it, or None when nothing in it changed."""
+        path = at.path
         entities = self.km['entities']
-        question = entities['questions'].get(question_uuid)
+        question = entities['questions'].get(at.uuid)
         if question is None:
             return None
 
         # What is under the question with the old reply and with the new one, e.g. the follow-ups of both answers.
+        # Only what the current reply leads to is in the questionnaire now.
         old, new = self.old.get(path), self.new.get(path)
-        below = child_questions(entities, question, path, old.value if old else None)
-        below += child_questions(entities, question, path, new.value if new else None)
-        children = self._question_nodes(dict.fromkeys(below))
+        below_new = child_questions(entities, question, path, new.value if new else None)
+        below = child_questions(entities, question, path, old.value if old else None) + below_new
+        current_paths = {child_path for _, child_path in below_new}
+        children = self._question_nodes(
+            _QuestionAt(uuid, child_path, reachable=at.reachable and child_path in current_paths)
+            for uuid, child_path in dict.fromkeys(below)
+        )
         if question.get('questionType') == 'ListQuestion':
-            children = self._items(path, children)
+            children = self._items(path, children, reachable=at.reachable)
 
         change = self.changes.get(path)
         if change is None and not children:
@@ -164,9 +185,10 @@ class _Walk:
             change=self.value_change(change) if change else None,
             answer=None if change else self._answer(new),
             children=children,
+            reachable=at.reachable,
         )
 
-    def _items(self, list_path: str, questions: tuple[ChangeNode, ...]) -> tuple[ChangeNode, ...]:
+    def _items(self, list_path: str, questions: tuple[ChangeNode, ...], *, reachable: bool) -> tuple[ChangeNode, ...]:
         """The changed questions of a list grouped by the item they belong to."""
         by_item: dict[str, list[ChangeNode]] = {}
         for node in questions:
@@ -183,6 +205,7 @@ class _Walk:
                     item_uuid,
                 ),
                 children=tuple(nodes),
+                reachable=reachable and item_uuid in current_items,
             )
             for item_uuid, nodes in by_item.items()
         )

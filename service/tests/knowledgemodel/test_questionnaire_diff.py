@@ -138,8 +138,10 @@ def test_a_changed_text_sits_under_its_chapter_with_both_values() -> None:
                     NodeKind.QUESTION,
                     'Notes',
                     change=ValueChange(ChangeKind.CHANGED, 'before', 'after'),
+                    reachable=True,
                 ),
             ),
+            reachable=True,
         ),
     ]
 
@@ -394,3 +396,40 @@ def test_nothing_is_reported_when_only_unreachable_replies_differ() -> None:
     new = {'c1.opt': reply('AnswerReply', NO), f'c1.opt.{YES}.why': reply('StringReply', 'left over')}
 
     assert tree(old, new) == []
+
+
+def test_only_what_the_questionnaire_has_now_is_reachable() -> None:
+    old = {
+        'c1.opt': reply('AnswerReply', YES),
+        f'c1.opt.{YES}.why': reply('StringReply', 'Public data'),
+        'c1.items': reply('ItemListReply', [ITEM_1, ITEM_2]),
+        f'c1.items.{ITEM_1}.name': reply('StringReply', 'Survey'),
+        f'c1.items.{ITEM_2}.name': reply('StringReply', 'Interviews'),
+    }
+    new = {
+        'c1.opt': reply('AnswerReply', NO),
+        'c1.items': reply('ItemListReply', [ITEM_1]),
+        f'c1.items.{ITEM_1}.name': reply('StringReply', 'Survey 2025'),
+    }
+
+    nodes = tree(old, new)
+
+    assert find(nodes, 'c1').reachable
+    assert find(nodes, 'c1.opt').reachable
+    # The follow-up of the answer that is no longer selected, and the item that was deleted.
+    assert not find(nodes, f'c1.opt.{YES}.why').reachable
+    assert find(nodes, f'c1.items.{ITEM_1}').reachable
+    assert find(nodes, f'c1.items.{ITEM_1}.name').reachable
+    assert not find(nodes, f'c1.items.{ITEM_2}').reachable
+    assert not find(nodes, f'c1.items.{ITEM_2}.name').reachable
+
+
+def test_what_the_knowledge_model_no_longer_has_is_not_reachable() -> None:
+    km_without_notes = copy.deepcopy(KM)
+    del km_without_notes['entities']['questions']['plain']
+
+    nodes = tree({'c1.plain': reply('StringReply', 'before')}, {}, km_without_notes)
+
+    assert [node.title for node in nodes] == [NO_LONGER_IN_QUESTIONNAIRE]
+    assert not nodes[0].reachable
+    assert not find(nodes, 'c1.plain').reachable

@@ -13,6 +13,7 @@ import {
 
 type QuestionnaireChangeNoteProps = {
     run: Pick<RunRecord, 'runId' | 'status' | 'sourceEventUuid'>
+    projectUuid: string
     latestEvent: LatestQuestionnaireEvent
 }
 
@@ -20,7 +21,11 @@ type QuestionnaireChangeNoteProps = {
  * A note, shown when the questionnaire answers may have changed since the document was generated, that lists
  * what changed when clicked.
  */
-export function QuestionnaireChangeNote({ run, latestEvent }: QuestionnaireChangeNoteProps) {
+export function QuestionnaireChangeNote({
+    run,
+    latestEvent,
+    projectUuid,
+}: QuestionnaireChangeNoteProps) {
     const [isOpen, setIsOpen] = useState(false)
 
     if (run.status !== 'succeeded') return null
@@ -39,7 +44,11 @@ export function QuestionnaireChangeNote({ run, latestEvent }: QuestionnaireChang
                 </Inline>
             </Alert>
             {isOpen && (
-                <QuestionnaireChangesModal runId={run.runId} onClose={() => setIsOpen(false)} />
+                <QuestionnaireChangesModal
+                    runId={run.runId}
+                    projectUuid={projectUuid}
+                    onClose={() => setIsOpen(false)}
+                />
             )}
         </>
     )

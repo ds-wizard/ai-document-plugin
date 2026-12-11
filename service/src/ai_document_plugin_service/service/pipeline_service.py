@@ -180,6 +180,7 @@ def _change_node_response(node: ChangeNode) -> QuestionnaireChangeNodeResponse:
         else None,
         answer=node.answer,
         children=[_change_node_response(child) for child in node.children],
+        reachable=node.reachable,
     )
 
 

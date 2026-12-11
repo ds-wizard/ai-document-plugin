@@ -287,6 +287,8 @@ class QuestionnaireChangeNodeResponse(ApiModel):
     # The selected answer of an options question that did not change itself but has changed follow-ups.
     answer: str | None = None
     children: list['QuestionnaireChangeNodeResponse']
+    # Whether the questionnaire has this node now, so it can be linked to.
+    reachable: bool
 
 
 class QuestionnaireChangesResponse(ApiModel):

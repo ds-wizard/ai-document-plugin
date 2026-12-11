@@ -20,6 +20,7 @@ import type { LatestQuestionnaireEvent } from '@/hooks/useLatestQuestionnaireEve
 import type { PipelineStatusResponse } from '@/types.ts'
 
 type RunDetailPanelProps = {
+    projectUuid: string
     runId: string
     history: UseGenerationHistoryResult
     latestEvent: LatestQuestionnaireEvent
@@ -138,7 +139,7 @@ function RunDetailPanelBody({
     )
 }
 
-export function RunDetailPanel({ runId, history, latestEvent }: RunDetailPanelProps) {
+export function RunDetailPanel({ runId, history, latestEvent, projectUuid }: RunDetailPanelProps) {
     const run = history.getRun(runId)
     const { ensureDetailLoaded, applyStatus } = history
 
@@ -164,7 +165,11 @@ export function RunDetailPanel({ runId, history, latestEvent }: RunDetailPanelPr
                     <Badge>{getRunVersionLabel(run)}</Badge>
                     <Muted>{getRunTimeLabel(run)}</Muted>
                 </Inline>
-                <QuestionnaireChangeNote run={run} latestEvent={latestEvent} />
+                <QuestionnaireChangeNote
+                    run={run}
+                    latestEvent={latestEvent}
+                    projectUuid={projectUuid}
+                />
             </Stack>
             <RunDetailPanelBody run={run} applyStatus={applyStatus} />
         </Stack>

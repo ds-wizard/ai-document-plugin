@@ -129,6 +129,8 @@ export type QuestionnaireChangeNode = {
     /** The selected answer of an options question that did not change itself but has changed follow-ups. */
     answer: string | null
     children: QuestionnaireChangeNode[]
+    /** Whether the questionnaire has this node now, so it can be linked to. */
+    reachable: boolean
 }
 
 export type QuestionnaireChangesResponse = {

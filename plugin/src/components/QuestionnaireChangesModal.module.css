@@ -77,6 +77,35 @@
     font-style: italic;
 }
 
+/* A title in the tree, linking to its chapter, question or item in the questionnaire. */
+.titleLink {
+    color: inherit;
+    text-decoration: none;
+}
+
+.titleLink:hover {
+    color: var(--ui-link-hover);
+    text-decoration: none;
+}
+
+.titleLink:focus-visible {
+    outline: 2px solid currentColor;
+    outline-offset: 2px;
+}
+
+/* The small icon at the top right of a linked title. */
+.linkIcon {
+    margin-left: 5px;
+    font-size: 0.6em;
+    vertical-align: super;
+    line-height: 0;
+    color: var(--ui-text-muted);
+}
+
+.titleLink:hover .linkIcon {
+    color: inherit;
+}
+
 .values {
     display: inline-flex;
     flex-wrap: wrap;

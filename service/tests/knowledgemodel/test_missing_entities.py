@@ -91,18 +91,20 @@ def test_parser_skips_missing_entities_and_preserves_siblings(km, caplog, collec
 
 
 @pytest.mark.parametrize(
-    ('reply_type', 'collection', 'value', 'expected'),
+    ('reply_type', 'collection', 'deleted_uuid', 'reply_value', 'expected'),
     [
-        ('AnswerReply', 'answers', 'missing-answer', ''),
-        ('MultiChoiceReply', 'choices', ['missing-choice', 'choice'], 'Choice'),
+        pytest.param('AnswerReply', 'answers', 'missing-answer', 'missing-answer', '', id='options'),
+        pytest.param(
+            'MultiChoiceReply', 'choices', 'missing-choice', ['missing-choice', 'choice'], 'Choice', id='multichoice'
+        ),
     ],
 )
-def test_missing_reply_entities_are_skipped(km, caplog, reply_type, collection, value, expected):
-    del km['entities'][collection][f'missing-{collection[:-1]}']
+def test_missing_reply_entities_are_skipped(km, caplog, reply_type, collection, deleted_uuid, reply_value, expected):
+    del km['entities'][collection][deleted_uuid]
     with caplog.at_level(logging.WARNING):
-        assert parse_answer({'type': reply_type, 'value': value}, km) == expected
+        assert parse_answer({'type': reply_type, 'value': reply_value}, km) == expected
     assert len(caplog.records) == 1
-    assert 'missing-' in caplog.records[0].message
+    assert deleted_uuid in caplog.records[0].message
 
 
 def test_item_select_skips_missing_question_and_uses_next_value(km, caplog):

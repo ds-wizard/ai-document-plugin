@@ -6,6 +6,7 @@ from uuid import UUID
 
 from ai_document_plugin_service.ai.knowledgemodel.questionnaire_diff import (
     NO_LONGER_IN_QUESTIONNAIRE,
+    REMOVED_OPTION,
     ChangeKind,
     ChangeNode,
     NodeKind,
@@ -171,6 +172,56 @@ def test_an_answer_the_knowledge_model_no_longer_has_falls_back_to_the_stored_la
     nodes = tree({'c1.opt': reply('AnswerReply', YES)}, {'c1.opt': reply('AnswerReply', NO)}, km_without_yes)
 
     assert find(nodes, 'c1.opt').change == ValueChange(ChangeKind.CHANGED, 'Yes', 'No')
+
+
+def test_a_choice_the_knowledge_model_no_longer_has_falls_back_to_the_stored_label() -> None:
+    csv, json = u(10), u(11)
+    km = copy.deepcopy(KM)
+    km['entities']['chapters']['c1']['questionUuids'].append('formats')
+    km['entities']['questions']['formats'] = {'questionType': 'MultiChoiceQuestion', 'title': 'Formats'}
+    km['entities']['choices'] = {csv: {'label': 'CSV'}, json: {'label': 'JSON'}}
+    stored = build_snapshot(km, {'c1.formats': reply('MultiChoiceReply', [csv])})
+    km_without_csv = copy.deepcopy(km)
+    del km_without_csv['entities']['choices'][csv]
+
+    nodes = change_tree(
+        stored, {'knowledgeModel': km_without_csv, 'replies': {'c1.formats': reply('MultiChoiceReply', [json])}}
+    )
+
+    assert find(nodes, 'c1.formats').change == ValueChange(ChangeKind.CHANGED, 'CSV', 'JSON')
+
+
+def test_an_answer_missing_from_the_knowledge_model_without_a_stored_label_is_a_removed_option() -> None:
+    km_without_yes = copy.deepcopy(KM)
+    del km_without_yes['entities']['answers'][YES]
+
+    nodes = tree({'c1.opt': reply('AnswerReply', NO)}, {'c1.opt': reply('AnswerReply', YES)}, km_without_yes)
+
+    assert find(nodes, 'c1.opt').change == ValueChange(ChangeKind.CHANGED, 'No', REMOVED_OPTION)
+
+
+def test_the_follow_ups_of_an_answer_the_knowledge_model_no_longer_has_are_no_longer_in_the_questionnaire() -> None:
+    km_without_yes = copy.deepcopy(KM)
+    del km_without_yes['entities']['answers'][YES]
+    replies = {'c1.opt': reply('AnswerReply', YES), f'c1.opt.{YES}.why': reply('StringReply', 'Public data')}
+
+    nodes = tree(replies, replies, km_without_yes)
+
+    assert [node.title for node in nodes] == [NO_LONGER_IN_QUESTIONNAIRE]
+    assert find(nodes, f'c1.opt.{YES}.why').change == ValueChange(ChangeKind.REMOVED, 'Public data', None)
+
+
+def test_the_replies_of_a_list_the_knowledge_model_no_longer_has_are_no_longer_in_the_questionnaire() -> None:
+    km_without_list = copy.deepcopy(KM)
+    del km_without_list['entities']['questions']['items']
+    replies = {'c1.items': reply('ItemListReply', [ITEM_1]), f'c1.items.{ITEM_1}.name': reply('StringReply', 'Survey')}
+
+    nodes = tree(replies, replies, km_without_list)
+
+    assert [node.title for node in nodes] == [NO_LONGER_IN_QUESTIONNAIRE]
+    assert [node.path for node in nodes[0].children] == ['c1.items', f'c1.items.{ITEM_1}.name']
+    assert all(node.change is not None and node.change.kind == ChangeKind.REMOVED for node in nodes[0].children)
+    assert find(nodes, f'c1.items.{ITEM_1}.name').change == ValueChange(ChangeKind.REMOVED, 'Survey', None)
 
 
 def test_follows_the_order_of_the_questionnaire_not_of_the_paths() -> None:

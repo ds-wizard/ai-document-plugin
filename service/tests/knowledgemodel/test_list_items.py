@@ -4,13 +4,14 @@ from dsw_fixtures import p, reply_value, uid
 
 from ai_document_plugin_service.ai.knowledgemodel.list_items import find_list_path
 from ai_document_plugin_service.dsw.models import ReplyValue
+from ai_document_plugin_service.dsw.paths import ReplyPath
 
 
 def items(*names: str) -> ReplyValue:
     return reply_value('ItemListReply', list(names))
 
 
-def find(list_question: str, item: str, replies: list[tuple[str, ReplyValue]]) -> str | None:
+def find(list_question: str, item: str, replies: list[tuple[str, ReplyValue]]) -> ReplyPath | None:
     return find_list_path(UUID(uid(list_question)), UUID(uid(item)), [(p(path), value) for path, value in replies])
 
 

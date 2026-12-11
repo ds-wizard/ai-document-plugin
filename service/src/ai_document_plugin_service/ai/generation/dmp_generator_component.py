@@ -1,12 +1,12 @@
 import asyncio
 import logging
 import math
-import re
 import time
 from collections.abc import Callable, Coroutine, Iterable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any, TypedDict
+from uuid import UUID
 
 import pandas as pd
 from haystack import component
@@ -28,6 +28,7 @@ from ai_document_plugin_service.dsw.models import (
     ProjectVersionList,
     Reply,
 )
+from ai_document_plugin_service.dsw.paths import QuestionPath, ReplyPath
 
 logger = logging.getLogger(__name__)
 
@@ -70,7 +71,7 @@ class DmpGeneratorComponent:
     @component.output_types(markdown=str, debug_markdown=str, cover_page=str, stats=AssignmentStats)
     async def run_async(
         self,
-        replies: dict[str, Reply],
+        replies: dict[ReplyPath, Reply],
         km: KnowledgeModel,
         questionnaire_detail: ProjectDetailQuestionnaireDTO | None = None,
         project_versions: list[ProjectVersionList] | None = None,
@@ -233,7 +234,7 @@ class DmpGeneratorComponent:
     @component.output_types(markdown=str, debug_markdown=str, cover_page=str, stats=AssignmentStats)
     def run(
         self,
-        replies: dict[str, Reply],
+        replies: dict[ReplyPath, Reply],
         km: KnowledgeModel,
         questionnaire_detail: ProjectDetailQuestionnaireDTO | None = None,
         project_versions: list[ProjectVersionList] | None = None,
@@ -250,48 +251,32 @@ class DmpGeneratorComponent:
         )
 
     @staticmethod
-    def _get_reply_keys_at_level(replies: Iterable[str], prefix: str) -> list[str]:
+    def _get_reply_keys_at_level(replies: Iterable[ReplyPath], prefix: ReplyPath) -> list[ReplyPath]:
         """Return reply keys that are prefix + exactly one more segment (neighbouring replies)."""
-        if not prefix:
-            return [k for k in replies if '.' not in k]
-        prefix_dot = prefix + '.'
-        expected_dots = prefix.count('.') + 1
-        return [k for k in replies if k.startswith(prefix_dot) and k.count('.') == expected_dots]
+        return [key for key in replies if len(key) == len(prefix) + 1 and key.is_within(prefix)]
 
     @staticmethod
-    def get_wildcard_uuids(template: str, paths: Iterable[str]) -> list[str]:
-        """Extract the UUIDs that fill each ``*`` wildcard in *template* by matching against *paths*."""
-        pattern = '^' + re.escape(template).replace(r'\*', r'([^.]+)') + '$'
-
-        uuids = []
-        for path in paths:
-            match = re.match(pattern, path)
-            if match:
-                # Extract the content of the capturing group (what replaced the *)
-                uuids.append(match.group(1))
-
-        return uuids
+    def get_wildcard_uuids(template: QuestionPath, paths: Iterable[ReplyPath]) -> list[UUID]:
+        """The items that fill the first ``*`` of *template* in the *paths* it stands for."""
+        return template.first_wildcard_items(paths)
 
     @staticmethod
-    def is_multianswer_question(path: str) -> bool:
+    def is_multianswer_question(path: QuestionPath) -> bool:
         """Checks if the current path contains *."""
-        return '*' in path
+        return path.has_wildcard
 
     @staticmethod
-    def get_question_path(question: dict[str, Any], override_uuids: list[str]) -> str:
+    def get_question_path(question: dict[str, Any], override_uuids: list[UUID]) -> QuestionPath:
         """Gets question_path from question, overrides wildcards with uuids."""
-        path = question['question_path']
-        for replacement in override_uuids:
-            path = re.sub(r'\*', replacement, path, count=1)
-        return path
+        return question['question_path'].fill(override_uuids)
 
     def match_replies_selection(
         self,
-        questions: dict[str, Any],
-        replies: dict[str, Reply],
+        questions: dict[UUID, Any],
+        replies: dict[ReplyPath, Reply],
         km: KnowledgeModel,
         depth: int = 0,
-        override_uuids: list[str] | None = None,
+        override_uuids: list[UUID] | None = None,
     ) -> tuple[list[dict[str, Any]], bool]:
         """Recursively match questionnaire replies to the assigned question tree.
 
@@ -350,11 +335,11 @@ class DmpGeneratorComponent:
 
     def handle_multi_replies(
         self,
-        questions: dict[str, Any],
-        replies: dict[str, Reply],
+        questions: dict[UUID, Any],
+        replies: dict[ReplyPath, Reply],
         km: KnowledgeModel,
         depth: int,
-        override_uuids: list[str],
+        override_uuids: list[UUID],
     ) -> tuple[list[dict[str, Any]], bool]:
         """Handle list (ItemListReply) questions whose path still contains a ``*``.
 
@@ -402,11 +387,11 @@ class DmpGeneratorComponent:
 
     def handle_single_reply(
         self,
-        questions: dict[str, Any],
-        replies: dict[str, Reply],
+        questions: dict[UUID, Any],
+        replies: dict[ReplyPath, Reply],
         km: KnowledgeModel,
         depth: int,
-        override_uuids: list[str],
+        override_uuids: list[UUID],
     ) -> tuple[list[dict[str, Any]], bool]:
         """Handle questions whose path is fully resolved (no remaining ``*``).
 
@@ -423,17 +408,24 @@ class DmpGeneratorComponent:
             segment) that weren't already covered by the assigned questions.
             For each such "neighbouring" reply a synthetic question item is
             created from the knowledge model and appended to the result.
+
+        Raises:
+            RuntimeError: If a multi-answer question appears in a single-answer branch.
         """
         result_items = []
         has_answer = False
-        question_paths_covered: set[str] = set()
+        question_paths_covered: set[ReplyPath] = set()
 
         for item in questions.values():
             question_path = self.get_question_path(item, override_uuids)
-            question_paths_covered.add(question_path)
+            if self.is_multianswer_question(question_path):
+                msg = 'There is multianswer question among non-multianswer questions at path'
+                raise RuntimeError(msg, str(question_path))
+            reply_path = question_path.reply_path()
+            question_paths_covered.add(reply_path)
             res, child_has_answer = self._build_single_question_result(
                 item=item,
-                question_path=question_path,
+                question_path=reply_path,
                 replies=replies,
                 km=km,
                 depth=depth,
@@ -462,17 +454,13 @@ class DmpGeneratorComponent:
     def _build_single_question_result(
         self,
         item: dict[str, Any],
-        question_path: str,
-        replies: dict[str, Reply],
+        question_path: ReplyPath,
+        replies: dict[ReplyPath, Reply],
         km: KnowledgeModel,
         depth: int,
-        override_uuids: list[str],
+        override_uuids: list[UUID],
     ) -> tuple[dict[str, Any], bool]:
-        """Build a result dict for one question and recurse into children.
-
-        Raises:
-            RuntimeError: If a multi-answer question appears in a single-answer branch.
-        """
+        """Build a result dict for one question and recurse into children."""
         res = {
             'question_path': question_path,
             'question_title': item['question_title'],
@@ -480,12 +468,6 @@ class DmpGeneratorComponent:
             'include': item.get('include'),
             'type': 'question',
         }
-        if self.is_multianswer_question(question_path):
-            msg = 'There is multianswer question among non-multianswer questions at path'
-            raise RuntimeError(
-                msg,
-                question_path,
-            )
         if question_path in replies:
             res['reply'] = parse_answer(
                 replies[question_path].value,
@@ -505,25 +487,25 @@ class DmpGeneratorComponent:
 
     def _get_neighbour_prefix(
         self,
-        questions: dict[str, Any],
-        override_uuids: list[str],
-    ) -> str:
-        """Derive the dot-separated parent prefix shared by all questions at this level."""
+        questions: dict[UUID, Any],
+        override_uuids: list[UUID],
+    ) -> ReplyPath:
+        """Derive the parent path shared by all questions at this level."""
         first_q = next(iter(questions.values()))
-        first_path = self.get_question_path(first_q, override_uuids)
-        if '.' in first_path:
-            return first_path.rsplit('.', 1)[0]
+        first_path = self.get_question_path(first_q, override_uuids).reply_path()
+        if len(first_path) > 1:
+            return first_path.parent
         if override_uuids:
-            return '.'.join(override_uuids)
-        return ''
+            return ReplyPath(tuple(override_uuids))
+        return ReplyPath()
 
     def _collect_neighbouring_reply_items(
         self,
-        questions: dict[str, Any],
-        replies: dict[str, Reply],
+        questions: dict[UUID, Any],
+        replies: dict[ReplyPath, Reply],
         km: KnowledgeModel,
-        override_uuids: list[str],
-        question_paths_covered: set[str],
+        override_uuids: list[UUID],
+        question_paths_covered: set[ReplyPath],
     ) -> list[dict[str, Any]]:
         """Create synthetic items for replies at the same level not explicitly assigned."""
         prefix = self._get_neighbour_prefix(questions, override_uuids)
@@ -539,8 +521,8 @@ class DmpGeneratorComponent:
 
     @staticmethod
     def _build_synthetic_question_item(
-        key: str,
-        replies: dict[str, Reply],
+        key: ReplyPath,
+        replies: dict[ReplyPath, Reply],
         km: KnowledgeModel,
     ) -> dict | None:
         """Create a question-result dict for a reply that was not part of the original assignment.
@@ -690,7 +672,7 @@ class DmpGeneratorComponent:
         self,
         node: SerializedSectionAssignment,
         depth: int,
-        replies: dict[str, Reply],
+        replies: dict[ReplyPath, Reply],
         km: KnowledgeModel,
         llm: GenerationLLM,
         stats: AssignmentStats | None = None,
@@ -711,7 +693,7 @@ class DmpGeneratorComponent:
         km: KnowledgeModel,
         llm: GenerationLLM,
         node: SerializedSectionAssignment,
-        replies: dict[str, Reply],
+        replies: dict[ReplyPath, Reply],
         stats: AssignmentStats | None,
         generation_instruction: str,
     ) -> _ScheduledSection:
@@ -737,7 +719,7 @@ class DmpGeneratorComponent:
         km: KnowledgeModel,
         llm: GenerationLLM,
         node: SerializedSectionAssignment,
-        replies: dict[str, Reply],
+        replies: dict[ReplyPath, Reply],
         stats: AssignmentStats | None,
         generation_instruction: str,
     ) -> _ScheduledSection:
@@ -764,7 +746,7 @@ class DmpGeneratorComponent:
         self,
         node: SerializedSectionAssignment,
         heading: str,
-        replies: dict[str, Reply],
+        replies: dict[ReplyPath, Reply],
         km: KnowledgeModel,
         llm: GenerationLLM,
         stats: AssignmentStats | None = None,

@@ -12,6 +12,8 @@ from pydantic import BaseModel, ConfigDict, Discriminator, Field, JsonValue
 from pydantic import Tag as UnionTag
 from pydantic.alias_generators import to_camel
 
+from ai_document_plugin_service.dsw.paths import ReplyPath
+
 UNKNOWN_TAG = 'Unknown'
 
 
@@ -713,7 +715,7 @@ class ProjectDetailQuestionnaireDTO(DswModel):
     name: str
     permissions: list[ProjectPermDTO]
     phase_uuid: UUID | None = None
-    replies: dict[str, Reply]
+    replies: dict[ReplyPath, Reply]
     resolved_comment_counts: dict[str, dict[str, int]]
     selected_question_tag_uuids: list[UUID]
     sharing: ProjectSharing

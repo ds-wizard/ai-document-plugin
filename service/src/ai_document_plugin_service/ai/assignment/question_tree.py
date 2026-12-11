@@ -10,12 +10,13 @@ from ai_document_plugin_service.ai.knowledgemodel.types import (
     Chapter,
     QuestionData,
 )
+from ai_document_plugin_service.dsw.paths import QuestionPath
 
 
 def build_question_chunks(
     top_level_questions: list[QuestionData],
     max_chunk_tokens: int = 500,
-) -> tuple[list[str], dict[str, str]]:
+) -> tuple[list[str], dict[str, QuestionPath]]:
     """Convert questionnaire data into chunked XML prompts for assignment matching.
 
     The function builds a question tree from top-level questions, assigns
@@ -36,7 +37,7 @@ def build_question_chunks(
     root = BlankQuestion(top_level_questions)
     child_questions = root.accept(DirectSubquestionVisitor()) or []
 
-    question_id_to_path: dict[str, str] = {}
+    question_id_to_path: dict[str, QuestionPath] = {}
     xml_nodes = [_question_to_xml_node(question, question_id_to_path) for question in child_questions]
     tree_root = {'tag': 'root', 'children': xml_nodes}
 
@@ -54,7 +55,7 @@ def build_question_chunks(
 
 def _question_to_xml_node(
     question: QuestionData,
-    question_id_to_path: dict[str, str],
+    question_id_to_path: dict[str, QuestionPath],
 ) -> dict[str, Any]:
     """Recursively convert a `QuestionData` node into an XML-ready dictionary.
 

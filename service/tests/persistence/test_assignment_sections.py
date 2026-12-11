@@ -2,10 +2,11 @@ from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
+from typing import TYPE_CHECKING, cast
 from unittest.mock import AsyncMock, MagicMock
 from uuid import UUID, uuid4
 
-from dsw_fixtures import km_model, p
+from dsw_fixtures import km_model, qp
 
 from ai_document_plugin_service.ai.assignment.assignment_component import AssignmentComponent
 from ai_document_plugin_service.ai.assignment.compatibility_utils import (
@@ -22,6 +23,9 @@ from ai_document_plugin_service.ai.persistence.assignment_loader_component impor
 from ai_document_plugin_service.ai.persistence.assignment_saver_component import AssignmentSaverComponent
 from ai_document_plugin_service.ai.persistence.database import PostgresDB, SectionAssignmentsContainer
 from ai_document_plugin_service.ai.persistence.schema import create_persistence_schema
+
+if TYPE_CHECKING:
+    from sqlalchemy import Row
 
 KM_JSON = {
     'chapterUuids': ['ch1'],
@@ -58,7 +62,7 @@ def _leaf_ids(template: TemplateContent) -> list[UUID]:
 def _generated_assignments():
     sections = template_sections_to_records(TEMPLATE.sections)
     intro, _first_child, second_child = collect_leaf_sections(sections)
-    section_id_to_paths = {intro.id: [p('ch1.q1')], second_child.id: [p('ch1.q1'), p('ch1.q2')]}
+    section_id_to_paths = {intro.id: [qp('ch1.q1')], second_child.id: [qp('ch1.q1'), qp('ch1.q2')]}
     return convert_mappings_to_assignment_tree_recursive(sections, section_id_to_paths, KM)
 
 
@@ -66,9 +70,9 @@ def test_leaf_question_paths_are_collected_by_section_id():
     intro, first_child, second_child = _leaf_ids(TEMPLATE)
 
     assert collect_leaf_question_paths(_generated_assignments()) == {
-        intro: [p('ch1.q1')],
+        intro: [qp('ch1.q1')],
         first_child: [],
-        second_child: [p('ch1.q1'), p('ch1.q2')],
+        second_child: [qp('ch1.q1'), qp('ch1.q2')],
     }
 
 
@@ -84,7 +88,7 @@ def _loader(stored: SectionQuestionPaths | None) -> AssignmentLoaderComponent:
 
 
 async def test_loader_returns_every_stored_section():
-    stored = {uuid4(): [p('ch1.q1')], uuid4(): []}
+    stored = {uuid4(): [qp('ch1.q1')], uuid4(): []}
 
     result = await _loader(stored).run_async(uuid4(), uuid4())
 
@@ -121,9 +125,9 @@ async def test_assignment_asks_for_all_leaves_but_only_updates_the_missing_ones(
         KM,
         # The stale section is no longer in the template and must be left out.
         stored_question_paths={
-            intro: [p('ch1.q1')],
-            second_child: [p('ch1.q1'), p('ch1.q2')],
-            stale_section_id: [p('ch1.q2')],
+            intro: [qp('ch1.q1')],
+            second_child: [qp('ch1.q1'), qp('ch1.q2')],
+            stale_section_id: [qp('ch1.q2')],
         },
     )
 
@@ -133,9 +137,9 @@ async def test_assignment_asks_for_all_leaves_but_only_updates_the_missing_ones(
     assert result['has_new_assignments'] is True
     assert result['stats'] is not None
     assert collect_leaf_question_paths(result['assignments']) == {
-        intro: [p('ch1.q1')],
-        first_child: [p('ch1.q1'), p('ch1.q2')],
-        second_child: [p('ch1.q1'), p('ch1.q2')],
+        intro: [qp('ch1.q1')],
+        first_child: [qp('ch1.q1'), qp('ch1.q2')],
+        second_child: [qp('ch1.q1'), qp('ch1.q2')],
     }
 
 
@@ -197,7 +201,7 @@ async def test_save_assignments_replaces_section_rows_with_one_row_per_section_i
         knowledge_model_uuid,
         'Model',
         '1',
-        {first_section: [p('ch1.q1')], second_section: []},
+        {first_section: [qp('ch1.q1')], second_section: []},
         template_uuid,
     )
 
@@ -213,7 +217,7 @@ async def test_save_assignments_replaces_section_rows_with_one_row_per_section_i
             'knowledge_model_uuid': knowledge_model_uuid,
             'template_uuid': template_uuid,
             'section_id': first_section,
-            'question_paths': [p('ch1.q1')],
+            'question_paths': [str(qp('ch1.q1'))],
         },
         {
             'knowledge_model_uuid': knowledge_model_uuid,
@@ -222,6 +226,21 @@ async def test_save_assignments_replaces_section_rows_with_one_row_per_section_i
             'question_paths': [],
         },
     ]
+
+
+def test_stored_question_paths_are_read_as_paths_and_invalid_ones_are_skipped(caplog):
+    section_id = uuid4()
+    now = datetime.now(tz=UTC)
+    # Rows read like the database rows they stand for.
+    row = cast('Row', SimpleNamespace(created_at=now, updated_at=now))
+    section_row = cast(
+        'Row', SimpleNamespace(section_id=section_id, question_paths=[str(qp('ch1.q1.*.q2')), 'ch1.not-a-uuid'])
+    )
+
+    container = SectionAssignmentsContainer.from_rows(row, [section_row])
+
+    assert container.question_paths == {section_id: [qp('ch1.q1.*.q2')]}
+    assert [record.question_path for record in caplog.records] == ['ch1.not-a-uuid']
 
 
 async def test_save_assignments_without_sections_only_removes_stored_ones(monkeypatch):

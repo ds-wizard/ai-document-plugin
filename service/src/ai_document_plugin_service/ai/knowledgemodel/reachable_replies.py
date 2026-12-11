@@ -7,7 +7,6 @@ chapters and keeps only the replies on a path that the other replies lead to.
 """
 
 from collections.abc import Mapping
-from uuid import UUID
 
 from ai_document_plugin_service.dsw.models import (
     AnswerReply,
@@ -20,9 +19,10 @@ from ai_document_plugin_service.dsw.models import (
     Reply,
     ReplyValue,
 )
+from ai_document_plugin_service.dsw.paths import ReplyPath
 
 
-def reachable_replies(km: KnowledgeModel, replies: Mapping[str, Reply]) -> dict[str, Reply]:
+def reachable_replies(km: KnowledgeModel, replies: Mapping[ReplyPath, Reply]) -> dict[ReplyPath, Reply]:
     """Return the replies that apply to the questionnaire, keyed by their path and otherwise untouched.
 
     A reply is kept when its question exists in the knowledge model and every option answer and list item on its
@@ -32,17 +32,17 @@ def reachable_replies(km: KnowledgeModel, replies: Mapping[str, Reply]) -> dict[
     The replies keep the order of ``replies``: document generation takes the order of list items from it.
     """
     entities = km.entities
-    reachable: set[str] = set()
+    reachable: set[ReplyPath] = set()
 
-    stack: list[tuple[UUID, str]] = []
+    stack: list[ReplyPath] = []
     for chapter_uuid in km.chapter_uuids:
         chapter = entities.chapters.get(chapter_uuid)
         if chapter is not None:
-            stack.extend((question_uuid, f'{chapter_uuid}.{question_uuid}') for question_uuid in chapter.question_uuids)
+            stack.extend(ReplyPath.of(chapter_uuid, question_uuid) for question_uuid in chapter.question_uuids)
 
     while stack:
-        question_uuid, path = stack.pop()
-        question = entities.questions.get(question_uuid)
+        path = stack.pop()
+        question = entities.questions.get(path.last)
         if question is None:
             continue
         reply = replies.get(path)
@@ -56,21 +56,21 @@ def reachable_replies(km: KnowledgeModel, replies: Mapping[str, Reply]) -> dict[
 def child_questions(
     entities: KnowledgeModelEntities,
     question: Question,
-    path: str,
+    path: ReplyPath,
     value: ReplyValue | None,
-) -> list[tuple[UUID, str]]:
-    """The questions below a question as ``(question uuid, path)``, given the value of the reply to it.
+) -> list[ReplyPath]:
+    """The paths of the questions below a question, given the value of the reply to it.
 
     ``value`` is None when there is no reply.
     """
     if isinstance(question, OptionsQuestion) and isinstance(value, AnswerReply):
         answer = entities.answers.get(value.value)
         follow_ups = answer.follow_up_uuids if answer is not None else []
-        return [(follow_up, f'{path}.{value.value}.{follow_up}') for follow_up in follow_ups]
+        return [path.child(value.value, follow_up) for follow_up in follow_ups]
 
     if isinstance(question, ListQuestion) and isinstance(value, ItemListReply):
         return [
-            (template_question, f'{path}.{item_uuid}.{template_question}')
+            path.child(item_uuid, template_question)
             for item_uuid in value.value
             for template_question in question.item_template_question_uuids
         ]

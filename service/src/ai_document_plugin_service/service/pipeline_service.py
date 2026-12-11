@@ -169,7 +169,7 @@ def _log_background_update_failure(task: Task[object]) -> None:
 def _change_node_response(node: ChangeNode) -> QuestionnaireChangeNodeResponse:
     change = node.change
     return QuestionnaireChangeNodeResponse(
-        path=node.path,
+        path=str(node.path),
         kind=node.kind.value,
         title=node.title,
         change=QuestionnaireValueChangeResponse(

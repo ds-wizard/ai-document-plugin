@@ -1,13 +1,16 @@
 import uuid
 from pathlib import Path
 from typing import Any
+from uuid import UUID
 
 import pytest
 from dsw_fixtures import (
     km_model,
+    name,
     names,
     p,
     project_version,
+    qp,
     questionnaire_detail,
     replies_model,
     reply_value,
@@ -150,34 +153,36 @@ def test_sanitize_table_cell_handles_nan() -> None:
 
 def test_get_wildcard_uuids_extracts_matches() -> None:
     component = _component()
-    template = 'ch.listQ.*.itemQ'
-    paths = ['ch.listQ.uuid1.itemQ', 'ch.listQ.uuid2.itemQ', 'ch.other.uuid3.itemQ']
+    template = qp('ch.listQ.*.itemQ')
+    paths = [p('ch.listQ.uuid1.itemQ'), p('ch.listQ.uuid2.itemQ'), p('ch.other.uuid3.itemQ'), p('ch.listQ.uuid4')]
     result = component.get_wildcard_uuids(template, paths)
-    assert result == ['uuid1', 'uuid2']
+    assert [name(item) for item in result] == ['uuid1', 'uuid2']
 
 
 def test_get_wildcard_uuids_returns_empty_for_no_matches() -> None:
-    result = _component().get_wildcard_uuids('a.*.b', ['x.y.z'])
+    result = _component().get_wildcard_uuids(qp('a.*.b'), [p('x.y.z')])
     assert result == []
 
 
 def test_get_question_path_replaces_wildcards() -> None:
-    question = {'question_path': 'ch.*.sub.*.leaf'}
-    assert _component().get_question_path(question, ['a', 'b']) == 'ch.a.sub.b.leaf'
+    question = {'question_path': qp('ch.*.sub.*.leaf')}
+    filled = _component().get_question_path(question, [UUID(uid('a')), UUID(uid('b'))])
+    assert filled == qp('ch.a.sub.b.leaf')
+
+
+def test_get_question_path_keeps_wildcards_without_items() -> None:
+    question = {'question_path': qp('ch.*.sub.*.leaf')}
+    assert _component().get_question_path(question, [UUID(uid('a'))]) == qp('ch.a.sub.*.leaf')
 
 
 def test_get_reply_keys_at_level_filters_by_depth() -> None:
-    replies = {
-        'ch.a': 'x',
-        'ch.b': 'y',
-        'ch.a.deep': 'z',
-    }
-    assert sorted(_component()._get_reply_keys_at_level(replies, 'ch')) == ['ch.a', 'ch.b']
+    replies = [p('ch.a'), p('ch.b'), p('ch.a.deep'), p('other.c')]
+    assert sorted(map(names, _component()._get_reply_keys_at_level(replies, p('ch')))) == ['ch.a', 'ch.b']
 
 
 def test_get_reply_keys_at_level_root() -> None:
-    replies = {'a': 1, 'b': 2, 'a.c': 3}
-    assert sorted(_component()._get_reply_keys_at_level(replies, '')) == ['a', 'b']
+    replies = [p('a'), p('b'), p('a.c')]
+    assert sorted(map(names, _component()._get_reply_keys_at_level(replies, p('')))) == ['a', 'b']
 
 
 def test_flatten_matched_questions_extracts_leaf_rows() -> None:
@@ -252,8 +257,8 @@ def test_match_replies_selection_handles_multianswer_groups() -> None:
     component = _component()
     km = _km_fixture()
     questions = {
-        'itemQ': {
-            'question_path': p('ch.listQ.*.itemQ'),
+        UUID(uid('itemQ')): {
+            'question_path': qp('ch.listQ.*.itemQ'),
             'question_title': 'Item',
             'question_text': 'Item text',
             'children': {},
@@ -279,8 +284,8 @@ def test_handle_single_reply_adds_synthetic_neighbour_answers_from_depth_two() -
     component = _component()
     km = _km_fixture()
     questions = {
-        'itemQ': {
-            'question_path': p('ch.listQ.itemQ'),
+        UUID(uid('itemQ')): {
+            'question_path': qp('ch.listQ.itemQ'),
             'question_title': 'Item',
             'question_text': 'Item text',
             'children': {},
@@ -525,8 +530,8 @@ async def test_run_renders_parent_and_leaf_sections() -> None:
                     id=uuid.uuid4(),
                     title='Leaf',
                     assignments={
-                        'itemQ': {
-                            'question_path': p('ch.itemQ'),
+                        UUID(uid('itemQ')): {
+                            'question_path': qp('ch.itemQ'),
                             'question_title': 'Item',
                             'question_text': 'Item text',
                             'children': {},
@@ -573,8 +578,8 @@ async def test_run_uses_cover_page_assignments_regardless_of_title(nested: bool)
             id=uuid.uuid4(),
             title='Research overview',
             assignments={
-                'itemQ': {
-                    'question_path': p('ch.itemQ'),
+                UUID(uid('itemQ')): {
+                    'question_path': qp('ch.itemQ'),
                     'question_title': 'Item',
                     'question_text': 'Item text',
                     'children': {},
@@ -587,8 +592,8 @@ async def test_run_uses_cover_page_assignments_regardless_of_title(nested: bool)
             id=uuid.uuid4(),
             title='Projects',
             assignments={
-                'itemQ': {
-                    'question_path': p('ch.itemQ'),
+                UUID(uid('itemQ')): {
+                    'question_path': qp('ch.itemQ'),
                     'question_title': 'Item',
                     'question_text': 'Item text',
                     'children': {},
@@ -642,8 +647,8 @@ async def test_run_without_cover_page_only_generates_the_document() -> None:
                 id=uuid.uuid4(),
                 title='Document section',
                 assignments={
-                    'itemQ': {
-                        'question_path': p('ch.itemQ'),
+                    UUID(uid('itemQ')): {
+                        'question_path': qp('ch.itemQ'),
                         'question_title': 'Item',
                         'question_text': 'Item text',
                         'children': {},
@@ -708,8 +713,8 @@ async def test_cover_page_uses_separate_generator_and_keeps_english_labels():
             id=uuid.uuid4(),
             title='Research overview',
             assignments={
-                'itemQ': {
-                    'question_path': p('ch.itemQ'),
+                UUID(uid('itemQ')): {
+                    'question_path': qp('ch.itemQ'),
                     'question_title': 'Item',
                     'question_text': 'Item text',
                     'children': {},
@@ -765,8 +770,8 @@ async def test_czech_pipeline_generates_cover_and_body_in_czech():
         id=uuid.uuid4(),
         title='Projects',
         assignments={
-            'itemQ': {
-                'question_path': p('ch.itemQ'),
+            UUID(uid('itemQ')): {
+                'question_path': qp('ch.itemQ'),
                 'question_title': 'Item',
                 'question_text': 'Item text',
                 'children': {},

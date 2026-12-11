@@ -32,6 +32,7 @@ from ai_document_plugin_service.dsw.models import (
     UnknownIntegrationReplyType,
     UnknownReplyValue,
 )
+from ai_document_plugin_service.dsw.paths import ReplyPath
 
 _REPLY_VALUE = TypeAdapter[ReplyValue](ReplyValue)
 
@@ -40,7 +41,7 @@ _REPLY_VALUE = TypeAdapter[ReplyValue](ReplyValue)
 class StoredReply:
     """One reply."""
 
-    path: str
+    path: ReplyPath
     value: ReplyValue
     # What the value was called when it was stored, for answers and choices whose label can no longer be looked
     # up later, e.g. after the knowledge model changed. Not part of the value.
@@ -59,10 +60,11 @@ class StoredReply:
 
     @classmethod
     def from_json(cls, path: str, value: JsonValue, display_text: str | None) -> 'StoredReply':
-        return cls(path, _REPLY_VALUE.validate_python(value), display_text)
+        """A reply as it is stored: the path in its text form and the value as DSW sends it."""
+        return cls(ReplyPath.parse(path), _REPLY_VALUE.validate_python(value), display_text)
 
 
-def build_snapshot(km: KnowledgeModel, replies: Mapping[str, Reply]) -> list[StoredReply]:
+def build_snapshot(km: KnowledgeModel, replies: Mapping[ReplyPath, Reply]) -> list[StoredReply]:
     """The reachable replies of a questionnaire, ordered by path."""
     return [
         StoredReply(path, reply.value, _display_text(reply.value, km.entities))

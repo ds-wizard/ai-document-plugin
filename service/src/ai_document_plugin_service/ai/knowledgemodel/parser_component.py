@@ -17,6 +17,7 @@ from ai_document_plugin_service.ai.knowledgemodel.types import (
     ValueQuestion,
 )
 from ai_document_plugin_service.dsw import models as dsw
+from ai_document_plugin_service.dsw.paths import ANY_ITEM, QuestionPath
 
 logger = logging.getLogger(__name__)
 
@@ -65,8 +66,8 @@ class ParserComponent:
 
         # Create chapter first (without questions)
         chapter = Chapter(
-            path=str(chapter_uuid),
-            uuid=str(chapter_uuid),
+            path=QuestionPath.of(chapter_uuid),
+            uuid=chapter_uuid,
             title=chapter_data.title,
             text=chapter_data.text,
             questions=[],
@@ -77,7 +78,7 @@ class ParserComponent:
         for question_uuid in chapter_data.question_uuids:
             parsed_question = self.parse_question(
                 question_uuid,
-                f'{chapter.uuid}.{question_uuid}',
+                chapter.path.child(question_uuid),
                 parent_question=chapter,
             )
             if parsed_question is not None:
@@ -91,12 +92,12 @@ class ParserComponent:
         choice_data = get_km_entity(self.entities.choices, 'choices', choice_uuid)
         if choice_data is None:
             return None
-        return Choice(label=choice_data.label, uuid=str(choice_uuid))
+        return Choice(label=choice_data.label, uuid=choice_uuid)
 
     def parse_options_answer(
         self,
         answer_uuid: UUID,
-        path: str,
+        path: QuestionPath,
         parent_question: OptionsQuestion | None = None,
     ) -> OptionsAnswer | None:
         """Parse an OptionsAnswer from the knowledge model."""
@@ -107,7 +108,7 @@ class ParserComponent:
         # Create answer first (without followups)
         answer = OptionsAnswer(
             path=path,
-            uuid=str(answer_uuid),
+            uuid=answer_uuid,
             label=answer_data.label,
             followup_questions=[],
             parent_question=parent_question,
@@ -119,7 +120,7 @@ class ParserComponent:
                 question_uuid,
                 parent_question=None,
                 parent_answer=answer,
-                path=f'{path}.{question_uuid}',
+                path=path.child(question_uuid),
             )
             if parsed_question is not None:
                 followup_questions.append(parsed_question)
@@ -131,14 +132,14 @@ class ParserComponent:
     def parse_value_question(
         question_uuid: UUID,
         question: dsw.ValueQuestion,
-        path: str,
+        path: QuestionPath,
         parent_question: QuestionData | None = None,
         parent_answer: OptionsAnswer | None = None,
     ) -> ValueQuestion:
         """Parse a ValueQuestion from the knowledge model."""
         return ValueQuestion(
             path=path,
-            uuid=str(question_uuid),
+            uuid=question_uuid,
             title=question.title,
             text=question.text,
             parent_question=parent_question,
@@ -149,14 +150,14 @@ class ParserComponent:
     def parse_integration_question(
         question_uuid: UUID,
         question: dsw.IntegrationQuestion,
-        path: str,
+        path: QuestionPath,
         parent_question: QuestionData | None = None,
         parent_answer: OptionsAnswer | None = None,
     ) -> IntegrationQuestion:
         """Parse an IntegrationQuestion from the knowledge model."""
         return IntegrationQuestion(
             path=path,
-            uuid=str(question_uuid),
+            uuid=question_uuid,
             title=question.title,
             text=question.text,
             parent_question=parent_question,
@@ -167,14 +168,14 @@ class ParserComponent:
         self,
         question_uuid: UUID,
         question: dsw.ListQuestion,
-        path: str,
+        path: QuestionPath,
         parent_question: QuestionData | None = None,
         parent_answer: OptionsAnswer | None = None,
     ) -> ListQuestion:
         """Parse a ListQuestion from the knowledge model."""
         list_question = ListQuestion(
             path=path,
-            uuid=str(question_uuid),
+            uuid=question_uuid,
             title=question.title,
             text=question.text,
             parent_question=parent_question,
@@ -185,7 +186,7 @@ class ParserComponent:
         for nested_question_uuid in question.item_template_question_uuids:
             parsed_question = self.parse_question(
                 nested_question_uuid,
-                f'{path}.*.{nested_question_uuid}',
+                path.child(ANY_ITEM, nested_question_uuid),
                 parent_question=list_question,
             )
             if parsed_question is not None:
@@ -198,14 +199,14 @@ class ParserComponent:
         self,
         question_uuid: UUID,
         question: dsw.OptionsQuestion,
-        path: str,
+        path: QuestionPath,
         parent_question: QuestionData | None = None,
         parent_answer: OptionsAnswer | None = None,
     ) -> OptionsQuestion:
         """Parse an OptionsQuestion from the knowledge model."""
         options_question = OptionsQuestion(
             path=path,
-            uuid=str(question_uuid),
+            uuid=question_uuid,
             title=question.title,
             text=question.text,
             answers=[],
@@ -215,7 +216,7 @@ class ParserComponent:
 
         # Parse answers with this options question as parent
         answers = [
-            self.parse_options_answer(answer_uuid, f'{path}.{answer_uuid}', parent_question=options_question)
+            self.parse_options_answer(answer_uuid, path.child(answer_uuid), parent_question=options_question)
             for answer_uuid in question.answer_uuids
         ]
         options_question.answers = [answer for answer in answers if answer is not None]
@@ -225,7 +226,7 @@ class ParserComponent:
         self,
         question_uuid: UUID,
         question: dsw.MultiChoiceQuestion,
-        path: str,
+        path: QuestionPath,
         parent_question: QuestionData | None = None,
         parent_answer: OptionsAnswer | None = None,
     ) -> MultiChoiceQuestion:
@@ -239,7 +240,7 @@ class ParserComponent:
 
         return MultiChoiceQuestion(
             path=path,
-            uuid=str(question_uuid),
+            uuid=question_uuid,
             title=question.title,
             text=question.text,
             choices=choices,
@@ -251,14 +252,14 @@ class ParserComponent:
     def parse_item_select_question(
         question_uuid: UUID,
         question: dsw.ItemSelectQuestion,
-        path: str,
+        path: QuestionPath,
         parent_question: QuestionData | None = None,
         parent_answer: OptionsAnswer | None = None,
     ) -> ItemSelectQuestion:
         """Parse an ItemSelectQuestion from the knowledge model."""
         return ItemSelectQuestion(
             path=path,
-            uuid=str(question_uuid),
+            uuid=question_uuid,
             title=question.title,
             text=question.text,
             parent_question=parent_question,
@@ -268,7 +269,7 @@ class ParserComponent:
     def parse_question(  # ruff: ignore[too-many-return-statements]
         self,
         question_uuid: UUID,
-        path: str,
+        path: QuestionPath,
         parent_question: QuestionData | None = None,
         parent_answer: OptionsAnswer | None = None,
     ) -> QuestionData | None:

@@ -55,7 +55,7 @@ def reply(reply_type: str, value: Any) -> dict[str, Any]:
 
 
 def text(path: str, value: str) -> StoredReply:
-    return StoredReply(path, reply_value('StringReply', value))
+    return StoredReply(p(path), reply_value('StringReply', value))
 
 
 def snapshot(km: dict[str, Any], replies: dict[str, Any]) -> list[StoredReply]:
@@ -94,7 +94,7 @@ def test_diff_reports_added_changed_and_removed_replies_ordered_by_path() -> Non
 
     changes = diff_replies(old, new)
 
-    assert [(change.path, change.kind) for change in changes] == [
+    assert [(names(change.path), change.kind) for change in changes] == [
         ('b', ChangeKind.CHANGED),
         ('c', ChangeKind.REMOVED),
         ('d', ChangeKind.ADDED),
@@ -106,15 +106,15 @@ def test_diff_of_identical_snapshots_is_empty() -> None:
 
 
 def test_diff_ignores_the_stored_label_since_it_is_not_part_of_the_value() -> None:
-    old = StoredReply('a', reply_value('AnswerReply', YES), display_text='Yes')
-    new = StoredReply('a', reply_value('AnswerReply', YES), display_text='Ano')
+    old = StoredReply(p('a'), reply_value('AnswerReply', YES), display_text='Yes')
+    new = StoredReply(p('a'), reply_value('AnswerReply', YES), display_text='Ano')
 
     assert diff_replies([old], [new]) == []
 
 
 def test_diff_sees_a_reordered_item_list_as_a_change() -> None:
-    old = StoredReply('l', reply_value('ItemListReply', [ITEM_1, ITEM_2]))
-    new = StoredReply('l', reply_value('ItemListReply', [ITEM_2, ITEM_1]))
+    old = StoredReply(p('l'), reply_value('ItemListReply', [ITEM_1, ITEM_2]))
+    new = StoredReply(p('l'), reply_value('ItemListReply', [ITEM_2, ITEM_1]))
 
     assert [change.kind for change in diff_replies([old], [new])] == [ChangeKind.CHANGED]
 
@@ -122,7 +122,7 @@ def test_diff_sees_a_reordered_item_list_as_a_change() -> None:
 def test_diff_sees_a_changed_integration_record_with_the_same_text_as_a_change() -> None:
     def zenodo(record_id: int) -> StoredReply:
         value = {'type': 'IntegrationType', 'value': 'Zenodo', 'raw': {'id': record_id}}
-        return StoredReply('i', reply_value('IntegrationReply', value))
+        return StoredReply(p('i'), reply_value('IntegrationReply', value))
 
     old, new = zenodo(1), zenodo(2)
 

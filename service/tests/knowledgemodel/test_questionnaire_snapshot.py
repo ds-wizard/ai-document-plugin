@@ -120,7 +120,7 @@ def test_leaves_out_unreachable_replies() -> None:
 def test_a_stored_value_reads_back_equal_to_the_value_it_was_stored_from() -> None:
     [snapshot] = snapshot_of({'c1.integ': reply('IntegrationReply', {'type': 'PlainType', 'value': 'Zenodo'})})
 
-    assert StoredReply.from_json(snapshot.path, snapshot.value_json(), None).same_value_as(snapshot)
+    assert StoredReply.from_json(str(snapshot.path), snapshot.value_json(), None).same_value_as(snapshot)
 
 
 def test_orders_the_snapshot_by_path() -> None:

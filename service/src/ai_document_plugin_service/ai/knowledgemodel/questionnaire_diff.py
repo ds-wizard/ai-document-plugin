@@ -23,6 +23,7 @@ from ai_document_plugin_service.dsw.models import (
     MultiChoiceReply,
     ProjectDetailQuestionnaireDTO,
 )
+from ai_document_plugin_service.dsw.paths import ReplyPath
 
 MAX_ITEM_TITLE_LENGTH = 80
 REMOVED_OPTION = '(removed option)'
@@ -38,7 +39,7 @@ class ChangeKind(StrEnum):
 
 @dataclass(frozen=True)
 class ReplyChange:
-    path: str
+    path: ReplyPath
     kind: ChangeKind
     old: StoredReply | None
     new: StoredReply | None
@@ -63,7 +64,8 @@ class ValueChange:
 class ChangeNode:
     """A chapter, question or list item of the questionnaire with changes in it, in the questionnaire's order."""
 
-    path: str
+    # The root path for the group of what the questionnaire no longer has.
+    path: ReplyPath
     kind: NodeKind
     title: str | None
     # The change of this node's own reply, e.g. the items of a list when some of them changed too.
@@ -129,15 +131,14 @@ def change_tree(stored: Iterable[StoredReply], current_detail: ProjectDetailQues
         if path not in placed
     )
     if unplaced:
-        tree.append(ChangeNode('', NodeKind.CHAPTER, NO_LONGER_IN_QUESTIONNAIRE, children=unplaced))
+        tree.append(ChangeNode(ReplyPath(), NodeKind.CHAPTER, NO_LONGER_IN_QUESTIONNAIRE, children=unplaced))
     return tree
 
 
 class _QuestionAt(NamedTuple):
     """A question at one place in the questionnaire."""
 
-    uuid: UUID
-    path: str
+    path: ReplyPath
     # Whether the questionnaire has the question there now, see ChangeNode.reachable.
     reachable: bool
 
@@ -145,9 +146,9 @@ class _QuestionAt(NamedTuple):
 @dataclass(frozen=True)
 class _Walk:
     km: KnowledgeModel
-    old: Mapping[str, StoredReply]
-    new: Mapping[str, StoredReply]
-    changes: Mapping[str, ReplyChange]
+    old: Mapping[ReplyPath, StoredReply]
+    new: Mapping[ReplyPath, StoredReply]
+    changes: Mapping[ReplyPath, ReplyChange]
     old_replies: Replies
     new_replies: Replies
 
@@ -156,11 +157,13 @@ class _Walk:
         if chapter is None:
             return None
         children = self._question_nodes(
-            _QuestionAt(uuid, f'{chapter_uuid}.{uuid}', reachable=True) for uuid in chapter.question_uuids
+            _QuestionAt(ReplyPath.of(chapter_uuid, uuid), reachable=True) for uuid in chapter.question_uuids
         )
         if not children:
             return None
-        return ChangeNode(str(chapter_uuid), NodeKind.CHAPTER, chapter.title, children=children, reachable=True)
+        return ChangeNode(
+            ReplyPath.of(chapter_uuid), NodeKind.CHAPTER, chapter.title, children=children, reachable=True
+        )
 
     def _question_nodes(self, questions: Iterable[_QuestionAt]) -> tuple[ChangeNode, ...]:
         nodes = map(self._question, questions)
@@ -170,7 +173,7 @@ class _Walk:
         """The question with the changes under it, or None when nothing in it changed."""
         path = at.path
         entities = self.km.entities
-        question = entities.questions.get(at.uuid)
+        question = entities.questions.get(path.last)
         if question is None:
             return None
 
@@ -179,10 +182,10 @@ class _Walk:
         old, new = self.old.get(path), self.new.get(path)
         below_new = child_questions(entities, question, path, new.value if new else None)
         below = child_questions(entities, question, path, old.value if old else None) + below_new
-        current_paths = {child_path for _, child_path in below_new}
+        current_paths = set(below_new)
         children = self._question_nodes(
-            _QuestionAt(uuid, child_path, reachable=at.reachable and child_path in current_paths)
-            for uuid, child_path in dict.fromkeys(below)
+            _QuestionAt(child_path, reachable=at.reachable and child_path in current_paths)
+            for child_path in dict.fromkeys(below)
         )
         if isinstance(question, ListQuestion):
             children = self._items(path, children, reachable=at.reachable)
@@ -200,15 +203,18 @@ class _Walk:
             reachable=at.reachable,
         )
 
-    def _items(self, list_path: str, questions: tuple[ChangeNode, ...], *, reachable: bool) -> tuple[ChangeNode, ...]:
+    def _items(
+        self, list_path: ReplyPath, questions: tuple[ChangeNode, ...], *, reachable: bool
+    ) -> tuple[ChangeNode, ...]:
         """The changed questions of a list grouped by the item they belong to."""
-        by_item: dict[str, list[ChangeNode]] = {}
+        by_item: dict[UUID, list[ChangeNode]] = {}
         for node in questions:
-            by_item.setdefault(node.path[len(list_path) + 1 :].split('.', 1)[0], []).append(node)
+            # The segment after the list's own path is the item.
+            by_item.setdefault(node.path.segments[len(list_path)], []).append(node)
         current_items = _item_uuids(self.new[list_path]) if list_path in self.new else set()
         return tuple(
             ChangeNode(
-                f'{list_path}.{item_uuid}',
+                list_path.child(item_uuid),
                 NodeKind.ITEM,
                 _item_title(
                     self.km,
@@ -242,12 +248,12 @@ def _all_nodes(nodes: Iterable[ChangeNode]) -> Iterator[ChangeNode]:
         yield from _all_nodes(node.children)
 
 
-def _question_title(km: KnowledgeModel, path: str) -> str | None:
+def _question_title(km: KnowledgeModel, path: ReplyPath) -> str | None:
     question = question_at(km, path)
     return question.title if question is not None else None
 
 
-def _as_replies(replies: Mapping[str, StoredReply]) -> Replies:
+def _as_replies(replies: Mapping[ReplyPath, StoredReply]) -> Replies:
     """The values of stored replies by path, as ``reply_text`` reads them."""
     return {path: reply.value for path, reply in replies.items()}
 
@@ -259,7 +265,7 @@ def _short_title(text: str) -> str:
     return title
 
 
-def _item_title(km: KnowledgeModel, replies: Replies, list_path: str, item_uuid: UUID | str) -> str:
+def _item_title(km: KnowledgeModel, replies: Replies, list_path: ReplyPath, item_uuid: UUID) -> str:
     """An item has no title of its own: it is its reply to the first question of the list's item template."""
     return _short_title(item_title(km, replies, list_path, item_uuid, with_advice=False)) or UNTITLED_ITEM
 
@@ -268,9 +274,9 @@ def _answer_label(value: AnswerReply, display_text: str | None, km: KnowledgeMod
     return entity_label(km.entities.answers, value.value) or display_text or REMOVED_OPTION
 
 
-def _item_uuids(reply: StoredReply) -> set[str]:
-    """The items of an item-list reply, as they appear in paths."""
-    return {str(item) for item in reply.value.value} if isinstance(reply.value, ItemListReply) else set()
+def _item_uuids(reply: StoredReply) -> set[UUID]:
+    """The items of an item-list reply."""
+    return set(reply.value.value) if isinstance(reply.value, ItemListReply) else set()
 
 
 def _describe_value(reply: StoredReply, km: KnowledgeModel, replies: Replies) -> str:

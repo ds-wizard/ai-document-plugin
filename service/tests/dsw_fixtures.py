@@ -18,6 +18,7 @@ from ai_document_plugin_service.dsw.models import (
     Reply,
     ReplyValue,
 )
+from ai_document_plugin_service.dsw.paths import QuestionPath, ReplyPath
 
 UUID_BYTES = 16
 CREATED_AT = '2026-11-20T10:00:00Z'
@@ -85,14 +86,20 @@ def name(uuid: UUID | str) -> str:
     return text if text and text.isprintable() and uid(text) == str(uuid) else str(uuid)
 
 
-def p(path: str) -> str:
-    """A path of names as a path of UUIDs; ``*`` stays."""
-    return '.'.join(segment if segment == '*' else uid(segment) for segment in path.split('.'))
+def p(path: str) -> ReplyPath:
+    """A reply path written with names."""
+    return ReplyPath(tuple(UUID(uid(segment)) for segment in path.split('.'))) if path else ReplyPath()
 
 
-def names(path: str) -> str:
-    """A path of UUIDs as a path of names."""
-    return '.'.join(segment if segment in {'*', ''} else name(segment) for segment in path.split('.'))
+def qp(path: str) -> QuestionPath:
+    """A question path written with names; ``*`` stays."""
+    return QuestionPath.parse('.'.join(segment if segment == '*' else uid(segment) for segment in path.split('.')))
+
+
+def names(path: ReplyPath | QuestionPath | str) -> str:
+    """A path as a path of names."""
+    text = str(path)
+    return '.'.join(segment if segment in {'*', ''} else name(segment) for segment in text.split('.'))
 
 
 def km_json(sparse: dict[str, Any]) -> dict[str, Any]:
@@ -151,13 +158,13 @@ def reply_value(reply_type: str, value: object) -> ReplyValue:
 def replies_json(sparse: dict[str, dict[str, Any]]) -> dict[str, dict[str, Any]]:
     """Replies as DSW sends them, keyed by paths of UUIDs, from replies keyed by paths of names."""
     return {
-        p(path): {'createdAt': CREATED_AT, **reply, 'value': value_json(reply['value'])}
+        str(p(path)): {'createdAt': CREATED_AT, **reply, 'value': value_json(reply['value'])}
         for path, reply in sparse.items()
     }
 
 
-def replies_model(sparse: dict[str, dict[str, Any]]) -> dict[str, Reply]:
-    return {path: Reply.model_validate(reply) for path, reply in replies_json(sparse).items()}
+def replies_model(sparse: dict[str, dict[str, Any]]) -> dict[ReplyPath, Reply]:
+    return {ReplyPath.parse(path): Reply.model_validate(reply) for path, reply in replies_json(sparse).items()}
 
 
 def reply(reply_type: str, value: object) -> dict[str, Any]:

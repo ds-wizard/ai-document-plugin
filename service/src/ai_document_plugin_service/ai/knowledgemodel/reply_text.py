@@ -30,10 +30,11 @@ from ai_document_plugin_service.dsw.models import (
     StringReply,
     UnknownIntegrationReplyType,
 )
+from ai_document_plugin_service.dsw.paths import ReplyPath
 
 logger = logging.getLogger(__name__)
 
-type Replies = Mapping[str, ReplyValue]
+type Replies = Mapping[ReplyPath, ReplyValue]
 """The questionnaire's reply values by path."""
 
 # DSW still sends integration replies of this older type; the generated models do not list it.
@@ -55,16 +56,16 @@ class _TextMarkdown(MarkdownIt):
 _MARKDOWN = _TextMarkdown('commonmark')
 
 
-class _ReplyValues(Mapping[str, ReplyValue]):
+class _ReplyValues(Mapping[ReplyPath, ReplyValue]):
     """The values of the replies DSW sends, read as ``Replies`` without copying them."""
 
-    def __init__(self, replies: Mapping[str, Reply]) -> None:
+    def __init__(self, replies: Mapping[ReplyPath, Reply]) -> None:
         self._replies = replies
 
-    def __getitem__(self, path: str) -> ReplyValue:
+    def __getitem__(self, path: ReplyPath) -> ReplyValue:
         return self._replies[path].value
 
-    def __iter__(self) -> Iterator[str]:
+    def __iter__(self) -> Iterator[ReplyPath]:
         return iter(self._replies)
 
     def __len__(self) -> int:
@@ -124,11 +125,11 @@ def _describe_choices(answer: MultiChoiceReply, km: KnowledgeModel) -> str:
 def item_title(
     km: KnowledgeModel,
     replies: Replies,
-    list_path: str,
-    item_uuid: UUID | str,
+    list_path: ReplyPath,
+    item_uuid: UUID,
     *,
     with_advice: bool = True,
-    seen: frozenset[str] = frozenset(),
+    seen: frozenset[ReplyPath] = frozenset(),
 ) -> str:
     """The title of a list item: its reply to the first template question it answered, in template order.
 
@@ -136,7 +137,7 @@ def item_title(
     selects. ``seen`` holds the items being titled already, so items that select each other end the recursion.
     Empty when the item answered none of them.
     """
-    item_path = f'{list_path}.{item_uuid}'
+    item_path = list_path.child(item_uuid)
     if item_path in seen:
         return ''
     seen |= {item_path}
@@ -144,7 +145,7 @@ def item_title(
     list_question = question_at(km, list_path)
     templates = list_question.item_template_question_uuids if isinstance(list_question, ListQuestion) else []
     for template_uuid in templates:
-        path = f'{item_path}.{template_uuid}'
+        path = item_path.child(template_uuid)
         value = replies.get(path)
         if value is None:
             continue
@@ -158,15 +159,15 @@ def _describe_selected_item(
     answer: ItemSelectReply,
     km: KnowledgeModel,
     replies: Replies,
-    path: str | None,
+    path: ReplyPath | None,
     *,
     with_advice: bool,
-    seen: frozenset[str],
+    seen: frozenset[ReplyPath],
 ) -> str:
     """An item select refers to an item of the list its question names; it reads as that item's title."""
-    if path is None:
+    if not path:
         return ''
-    question = get_km_entity(km.entities.questions, 'questions', path.rsplit('.', 1)[-1])
+    question = get_km_entity(km.entities.questions, 'questions', path.last)
     if not isinstance(question, ItemSelectQuestion) or question.list_question_uuid is None:
         return ''
     list_path = find_list_path(question.list_question_uuid, answer.value, replies.items())
@@ -179,10 +180,10 @@ def describe_reply(  # ruff: ignore[too-many-return-statements]
     answer: ReplyValue,
     km: KnowledgeModel,
     replies: Replies | None = None,
-    path: str | None = None,
+    path: ReplyPath | None = None,
     *,
     with_advice: bool = True,
-    seen: frozenset[str] = frozenset(),
+    seen: frozenset[ReplyPath] = frozenset(),
 ) -> str | None:
     """A reply value as text, by its type; None for a list, whose items are replies of their own.
 
@@ -218,8 +219,8 @@ def describe_reply(  # ruff: ignore[too-many-return-statements]
 def parse_answer(
     answer: ReplyValue,
     km: KnowledgeModel,
-    replies: Mapping[str, Reply] | None = None,
-    question_path: str | None = None,
+    replies: Mapping[ReplyPath, Reply] | None = None,
+    question_path: ReplyPath | None = None,
 ) -> str | None:
     """A reply value as text for the LLM."""
     return describe_reply(answer, km, _ReplyValues(replies) if replies is not None else None, question_path)

@@ -4,20 +4,22 @@ from typing import TypedDict
 from uuid import UUID
 
 from ai_document_plugin_service.ai.common.types import TemplateSection
+from ai_document_plugin_service.dsw.paths import QuestionPath
 
 
 class AssignmentQuestionNode(TypedDict, total=False):
-    question_path: str
+    question_path: QuestionPath
     question_title: str
     question_text: str | None
-    children: dict[str, 'AssignmentQuestionNode']
+    # By the question's UUID; a chapter is keyed by its own.
+    children: dict[UUID, 'AssignmentQuestionNode']
     include: bool
     value: bool
 
 
-AssignmentTree = dict[str, AssignmentQuestionNode]
+AssignmentTree = dict[UUID, AssignmentQuestionNode]
 # Question paths assigned to each leaf section, keyed by section id.
-SectionQuestionPaths = dict[UUID, list[str]]
+SectionQuestionPaths = dict[UUID, list[QuestionPath]]
 
 
 class SerializedSectionAssignment(TypedDict):
@@ -53,7 +55,7 @@ class SectionAssignment:
     title: str
     assignments: AssignmentTree | None = None  # leaf: matched questions
     children: list['SectionAssignment'] | None = None  # non-leaf: nested section assignments
-    question_paths: list[str] | None = None  # leaf: matched question paths the assignments were expanded from
+    question_paths: list[QuestionPath] | None = None  # leaf: matched question paths the assignments were expanded from
 
     def to_dict(self) -> SerializedSectionAssignment:
         return {

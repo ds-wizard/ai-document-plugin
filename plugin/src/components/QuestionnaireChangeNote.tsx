@@ -37,7 +37,7 @@ export function QuestionnaireChangeNote({
         <>
             <Alert tone="warning" className={styles.note}>
                 <Inline align="between">
-                    <span>DMP is outdated</span>
+                    <span>DMP may be outdated</span>
                     <Button size="small" variant="secondary" onClick={() => setIsOpen(true)}>
                         Show changes
                     </Button>

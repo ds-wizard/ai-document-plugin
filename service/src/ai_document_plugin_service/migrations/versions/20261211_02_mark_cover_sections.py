@@ -8,8 +8,8 @@ from alembic import context, op
 
 from ai_document_plugin_service.ai.common.config import load_config
 
-revision = '20261209_01'
-down_revision = '20261202_01'
+revision = '20261211_02'
+down_revision = '20261211_01'
 branch_labels = None
 depends_on = None
 

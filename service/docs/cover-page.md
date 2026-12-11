@@ -140,7 +140,7 @@ saving replaces them with sections from the current definition. Body sections ar
 of cover sections changes or body sections contain extra `id`, `preview`, and `fields` attributes.
 Sections without the marker are treated as body sections.
 
-Migration `20261209_01` marks the initial cover sections of existing templates using the configured cover
+Migration `20261211_02` marks the initial cover sections of existing templates using the configured cover
 section count. Run it with the definition used to save those templates, before changing that count.
 It preserves templates without a cover page and templates already containing marked cover sections.
 For unmarked templates, a version mismatch or too few stored sections stops the migration rather than guessing.

@@ -5,7 +5,7 @@ from uuid import uuid4
 import pytest
 import sqlalchemy as sa
 
-migration = import_module('ai_document_plugin_service.migrations.versions.20261209_01_mark_cover_sections')
+migration = import_module('ai_document_plugin_service.migrations.versions.20261211_02_mark_cover_sections')
 
 
 @pytest.fixture

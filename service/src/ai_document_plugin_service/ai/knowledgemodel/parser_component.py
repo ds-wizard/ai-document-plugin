@@ -27,20 +27,7 @@ class ParserComponent:
     """Parses a knowledge model into a question tree. Replies are not part of it."""
 
     def __init__(self) -> None:
-        self.entities = dsw.KnowledgeModelEntities(
-            answers={},
-            chapters={},
-            choices={},
-            experts={},
-            integrations={},
-            metrics={},
-            phases={},
-            questions={},
-            references={},
-            resource_collections={},
-            resource_pages={},
-            tags={},
-        )
+        self.entities = dsw.KnowledgeModelEntities()
 
     @component.output_types(data=list[QuestionData])
     def run(self, data: dsw.KnowledgeModel) -> dict[str, list[QuestionData]]:

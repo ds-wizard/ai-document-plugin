@@ -26,34 +26,13 @@ CREATED_AT = '2026-11-20T10:00:00Z'
 _REPLY_VALUE = TypeAdapter[ReplyValue](ReplyValue)
 
 _ENTITY_DEFAULTS: dict[str, dict[str, Any]] = {
-    'chapters': {'annotations': [], 'questionUuids': [], 'title': ''},
-    'questions': {'annotations': [], 'tagUuids': [], 'expertUuids': [], 'referenceUuids': [], 'title': ''},
-    'answers': {'annotations': [], 'followUpUuids': [], 'metricMeasures': [], 'label': ''},
-    'choices': {'annotations': [], 'label': ''},
-    'phases': {'annotations': [], 'title': ''},
+    'chapters': {'title': ''},
+    'questions': {'title': ''},
+    'answers': {'label': ''},
+    'choices': {'label': ''},
+    'phases': {'title': ''},
 }
-_QUESTION_DEFAULTS: dict[str, dict[str, Any]] = {
-    'OptionsQuestion': {'answerUuids': []},
-    'ListQuestion': {'itemTemplateQuestionUuids': []},
-    'MultiChoiceQuestion': {'choiceUuids': []},
-    'IntegrationQuestion': {'integrationUuid': 'integration', 'variables': {}},
-    'ValueQuestion': {'valueType': 'StringQuestionValueType', 'validations': []},
-}
-_ENTITY_COLLECTIONS = (
-    'answers',
-    'chapters',
-    'choices',
-    'experts',
-    'integrations',
-    'metrics',
-    'phases',
-    'questions',
-    'references',
-    'resourceCollections',
-    'resourcePages',
-    'tags',
-)
-_ID_FIELDS = {'listQuestionUuid', 'integrationUuid'}
+_ID_FIELDS = {'listQuestionUuid'}
 _ID_LIST_FIELDS = {'questionUuids', 'followUpUuids', 'itemTemplateQuestionUuids', 'answerUuids', 'choiceUuids'}
 # Reply types whose value is one UUID or a list of them.
 _ID_REPLIES = {'AnswerReply', 'ItemSelectReply', 'FileReply'}
@@ -106,20 +85,13 @@ def km_json(sparse: dict[str, Any]) -> dict[str, Any]:
     """A knowledge model as DSW sends it, from a sparse one."""
     entities = sparse.get('entities', {})
     return {
-        'uuid': uid('km'),
-        'annotations': [],
-        'integrationUuids': [],
-        'metricUuids': [],
-        'phaseUuids': [],
-        'resourceCollectionUuids': [],
-        'tagUuids': [],
         **{key: value for key, value in sparse.items() if key not in {'entities', 'chapterUuids'}},
         'chapterUuids': [uid(chapter) for chapter in sparse.get('chapterUuids', [])],
         'entities': {
             collection: {
                 uid(key): _entity(collection, key, entity) for key, entity in entities.get(collection, {}).items()
             }
-            for collection in _ENTITY_COLLECTIONS
+            for collection in _ENTITY_DEFAULTS
         },
     }
 
@@ -129,9 +101,7 @@ def km_model(sparse: dict[str, Any]) -> KnowledgeModel:
 
 
 def _entity(collection: str, key: str, entity: dict[str, Any]) -> dict[str, Any]:
-    defaults = dict(_ENTITY_DEFAULTS.get(collection, {}))
-    if collection == 'questions':
-        defaults.update(_QUESTION_DEFAULTS.get(entity.get('questionType', ''), {}))
+    defaults = _ENTITY_DEFAULTS[collection]
     result = {**defaults, **entity, 'uuid': uid(key)}
     for field, value in result.items():
         if field in _ID_FIELDS and isinstance(value, str):
@@ -178,28 +148,11 @@ def questionnaire_detail(
     **fields: Any,
 ) -> ProjectDetailQuestionnaireDTO:
     """A questionnaire detail from a sparse knowledge model, replies keyed by paths of names and other fields."""
-    package = {
-        'uuid': uid('package'),
-        'id': 'org:km:1.0.0',
-        'name': 'Knowledge Model',
-        'version': '1.0.0',
-        'description': '',
-    }
+    package = {'uuid': uid('package'), 'id': 'org:km:1.0.0', 'name': 'Knowledge Model', 'version': '1.0.0'}
     return ProjectDetailQuestionnaireDTO.model_validate(
         {
-            'uuid': uid('project'),
             'name': 'Project',
-            'visibility': 'PrivateProjectVisibility',
-            'sharing': 'RestrictedProjectSharing',
             'knowledgeModelPackage': package,
-            'selectedQuestionTagUuids': [],
-            'isTemplate': False,
-            'labels': {},
-            'permissions': [],
-            'files': [],
-            'unresolvedCommentCounts': {},
-            'resolvedCommentCounts': {},
-            'fileCount': 0,
             **fields,
             'knowledgeModel': km_json(km or {}),
             'replies': replies_json(replies or {}),

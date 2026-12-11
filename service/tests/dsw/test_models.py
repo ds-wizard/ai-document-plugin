@@ -6,11 +6,12 @@ from dsw_fixtures import km_json, uid
 
 from ai_document_plugin_service.dsw.client import NO_EVENTS_UUID, latest_event_uuid
 from ai_document_plugin_service.dsw.models import (
+    IntegrationReply,
+    IntegrationType,
     KnowledgeModel,
     ProjectEventPage,
-    SetReplyEventList,
-    UnknownIntegration,
-    UnknownProjectEventList,
+    ProjectVersionList,
+    Reply,
     UnknownQuestion,
     ValueQuestion,
 )
@@ -34,17 +35,14 @@ def test_a_knowledge_model_of_an_older_dsw_is_read() -> None:
     assert any(isinstance(question, ValueQuestion) for question in km.entities.questions.values())
 
 
-def test_an_entity_of_a_kind_the_spec_does_not_list_keeps_its_fields() -> None:
-    integration = {'integrationType': 'ApiLegacyIntegration', 'uuid': uid('i1'), 'name': 'ORCID', 'annotations': []}
-    raw = km_json({})
-    raw['entities']['integrations'] = {uid('i1'): {**integration, 'itemUrl': 'https://orcid.org/{{id}}'}}
+def test_fields_the_service_does_not_read_are_ignored() -> None:
+    raw = km_json({'entities': {'questions': {'q1': {'questionType': 'ValueQuestion', 'title': 'Name'}}}})
+    raw['entities']['integrations'] = {uid('i1'): {'integrationType': 'FutureIntegration', 'weird': None}}
+    raw['entities']['questions'][uid('q1')]['valueType'] = None
 
     km = KnowledgeModel.model_validate(raw)
 
-    read = km.entities.integrations[UUID(uid('i1'))]
-    assert isinstance(read, UnknownIntegration)
-    assert read.name == 'ORCID'
-    assert read.model_dump(mode='json') == {**integration, 'itemUrl': 'https://orcid.org/{{id}}'}
+    assert km.entities.questions[UUID(uid('q1'))] == ValueQuestion(title='Name')
 
 
 def test_a_question_of_an_unknown_type_still_has_the_fields_all_questions_share() -> None:
@@ -57,26 +55,41 @@ def test_a_question_of_an_unknown_type_still_has_the_fields_all_questions_share(
     assert (question.question_type, question.title) == ('FutureQuestion', 'Later')
 
 
-def test_the_latest_event_is_the_first_of_the_page() -> None:
+def test_the_latest_event_is_the_first_of_the_page_whatever_it_holds() -> None:
     page = _event_page(
         {
             'type': 'SetReplyEvent',
             'uuid': uid('e1'),
             'path': 'c1.q1',
-            'value': {'type': 'StringReply', 'value': 'text'},
-            'createdAt': '2026-11-20T10:00:00Z',
-        }
+            'value': {'type': 'IntegrationReply', 'value': {'type': 'IntegrationType', 'value': 'Zenodo'}},
+            'createdBy': {'firstName': 'Ann'},
+        },
+        {'type': 'FutureEvent', 'uuid': uid('e2')},
     )
 
-    assert isinstance(page.embedded.project_events[0], SetReplyEventList)
     assert latest_event_uuid(page) == UUID(uid('e1'))
 
 
-def test_an_event_of_an_unknown_type_still_has_its_uuid() -> None:
-    page = _event_page({'type': 'FutureEvent', 'uuid': uid('e1'), 'createdAt': '2026-11-20T10:00:00Z'})
+def test_an_integration_reply_without_its_record_is_read() -> None:
+    reply = Reply.model_validate(
+        {'value': {'type': 'IntegrationReply', 'value': {'type': 'IntegrationType', 'value': 'Zenodo'}}}
+    )
 
-    assert isinstance(page.embedded.project_events[0], UnknownProjectEventList)
-    assert latest_event_uuid(page) == UUID(uid('e1'))
+    assert reply.value == IntegrationReply(value=IntegrationType(value='Zenodo'))
+
+
+def test_a_version_keeps_every_field_dsw_sent_for_the_cover_page_history() -> None:
+    version = ProjectVersionList.model_validate(
+        {'name': None, 'description': 'First', 'updatedAt': '2026-11-20T10:00:00Z', 'eventUuid': uid('e1')}
+    )
+
+    assert version.name is None
+    assert version.model_dump(mode='json') == {
+        'name': None,
+        'description': 'First',
+        'updatedAt': '2026-11-20T10:00:00Z',
+        'eventUuid': uid('e1'),
+    }
 
 
 def test_a_questionnaire_without_events_has_the_no_events_uuid() -> None:

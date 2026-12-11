@@ -73,9 +73,3 @@ db-revision:
 db-autogenerate:
 	@test -n "$(m)" || { echo 'Usage: make db-autogenerate m="Describe the change"'; exit 1; }
 	uv run --active alembic revision --autogenerate --rev-id "$(NEXT_REVISION_ID)" -m "$(m)"
-
-# Regenerate the DSW API models from dsw-swagger.json (curl -fsS <dsw>/api/swagger.json -o dsw-swagger.json).
-.PHONY: dsw-models
-dsw-models:
-	uv run python scripts/generate_dsw_models.py dsw-swagger.json
-	uv run ruff format src/ai_document_plugin_service/dsw/models.py

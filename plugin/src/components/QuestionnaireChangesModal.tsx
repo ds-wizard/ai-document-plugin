@@ -1,7 +1,8 @@
 import { Alert } from '@ds-wizard/plugin-sdk/ui/Alert'
 import { AsyncBlock } from '@ds-wizard/plugin-sdk/ui/AsyncBlock'
 import { Button } from '@ds-wizard/plugin-sdk/ui/Button'
-import { Muted, VisuallyHidden } from '@ds-wizard/plugin-sdk/ui/Text'
+import { Icon } from '@ds-wizard/plugin-sdk/ui/Icon'
+import { VisuallyHidden } from '@ds-wizard/plugin-sdk/ui/Text'
 import { createContext, useContext, useEffect, useState } from 'react'
 
 import { getQuestionnaireChanges } from '@/client'
@@ -134,10 +135,12 @@ function ChangesContent({ data }: { data: QuestionnaireChangesResponse }) {
     }
     if (data.tree.length === 0) {
         return (
-            <Muted>
-                No answers differ from when this document was generated. Only other parts of the
-                questionnaire, such as its phase or labels, were edited.
-            </Muted>
+            <div className={styles.empty}>
+                <Icon name="far fa-check-circle" className={styles.emptyIcon} />
+                <p className={styles.emptyText}>
+                    No relevant parts of the questionnaire are different.
+                </p>
+            </div>
         )
     }
 
@@ -179,7 +182,6 @@ export function QuestionnaireChangesModal({
     return (
         <Modal
             open
-            fullHeight
             title="Questionnaire changes since this document was generated"
             busy={state.status === 'loading'}
             onClose={onClose}

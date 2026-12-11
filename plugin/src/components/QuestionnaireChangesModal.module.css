@@ -139,3 +139,24 @@
     background: var(--ui-surface-sunken);
     color: var(--ui-text-muted);
 }
+
+/* Shown in place of the tree when no relevant reply changed. */
+.empty {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: var(--ui-space-3);
+    padding: var(--ui-space-4);
+    color: var(--ui-text-muted);
+    text-align: center;
+}
+
+.emptyIcon {
+    font-size: 2rem;
+}
+
+.emptyText {
+    margin: 0;
+    font-size: 1rem;
+}

@@ -7,17 +7,28 @@ the DSW document context schema). Replies that refer to other replies (item sele
 
 import logging
 from collections.abc import Mapping
-from typing import Any
+from typing import Any, override
 
 from markdown_it import MarkdownIt
 
 from ai_document_plugin_service.ai.knowledgemodel.list_items import find_list_path
 
 logger = logging.getLogger(__name__)
-_MARKDOWN = MarkdownIt('commonmark')
-# markdown-it refuses some link targets, e.g. an SVG logo as a data URL, so they would stay as text. Only the text
-# is taken from the parse, never rendered, so every target is accepted.
-_MARKDOWN.validateLink = lambda _url: True
+
+
+class _TextMarkdown(MarkdownIt):
+    """A Markdown parser for taking the text out of Markdown, never for rendering it.
+
+    markdown-it refuses some link targets, e.g. an SVG logo as a data URL, so they would stay as text. Only the text
+    is taken from the parse, so every target is accepted.
+    """
+
+    @override
+    def validateLink(self, url: str) -> bool:
+        return True
+
+
+_MARKDOWN = _TextMarkdown('commonmark')
 
 
 def get_km_entity(km: dict, collection: str, uuid: str) -> dict[str, Any] | None:

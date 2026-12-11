@@ -177,6 +177,7 @@ export default function ProjectTab({
                             runId={selectedRunId}
                             history={history}
                             latestEvent={latestEvent}
+                            projectUuid={project.uuid}
                         />
                     ) : (
                         <Stack loose>

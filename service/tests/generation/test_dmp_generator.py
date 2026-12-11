@@ -1,5 +1,6 @@
 import uuid
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -11,8 +12,7 @@ from ai_document_plugin_service.ai.generation.dmp_generator_component import (
     DmpGeneratorComponent,
 )
 from ai_document_plugin_service.ai.generation.llm import GenerationLLM
-from ai_document_plugin_service.ai.generation.parse_answers import parse_answer
-from ai_document_plugin_service.ai.knowledgemodel.parser_component import ParserComponent
+from ai_document_plugin_service.ai.knowledgemodel.reply_text import parse_answer
 from ai_document_plugin_service.cover_page.cover_page_definition import (
     cover_page_assignment_field_labels,
 )
@@ -44,6 +44,7 @@ def _serialize_assignments(assignments: list[SectionAssignment]) -> list[Seriali
 
 def _km_fixture() -> dict:
     return {
+        'chapterUuids': ['ch'],
         'entities': {
             'phases': {},
             'questions': {
@@ -55,52 +56,7 @@ def _km_fixture() -> dict:
                 'yes': {'label': 'Yes', 'advice': None},
                 'no': {'label': 'No', 'advice': None},
             },
-            'chapters': {},
-            'choices': {},
-        },
-    }
-
-
-def _reachable_km_fixture() -> dict:
-    return {
-        'chapterUuids': ['chapter'],
-        'entities': {
-            'chapters': {
-                'chapter': {
-                    'uuid': 'chapter',
-                    'title': 'Chapter',
-                    'questionUuids': ['rootQ', 'datasetsQ'],
-                },
-            },
-            'phases': {},
-            'questions': {
-                'rootQ': {
-                    'questionType': 'OptionsQuestion',
-                    'title': 'Root',
-                    'text': 'Root text',
-                    'answerUuids': ['yes', 'no'],
-                },
-                'childQ': {
-                    'questionType': 'ValueQuestion',
-                    'title': 'Child',
-                    'text': 'Child text',
-                },
-                'datasetsQ': {
-                    'questionType': 'ListQuestion',
-                    'title': 'Datasets',
-                    'text': 'Datasets text',
-                    'itemTemplateQuestionUuids': ['datasetNameQ'],
-                },
-                'datasetNameQ': {
-                    'questionType': 'ValueQuestion',
-                    'title': 'Dataset name',
-                    'text': 'Dataset name text',
-                },
-            },
-            'answers': {
-                'yes': {'label': 'Yes', 'advice': None, 'followUpUuids': ['childQ']},
-                'no': {'label': 'No', 'advice': None, 'followUpUuids': []},
-            },
+            'chapters': {'ch': {'title': 'Chapter', 'questionUuids': ['itemQ', 'neighborQ']}},
             'choices': {},
         },
     }
@@ -119,6 +75,7 @@ def _questionnaire_detail_fixture() -> dict:
 
 def _km_with_phase_fixture() -> dict:
     return {
+        'chapterUuids': [],
         'entities': {
             'phases': {
                 'phase-1': {
@@ -350,68 +307,6 @@ def test_handle_single_reply_adds_synthetic_neighbour_answers_from_depth_two() -
     assert synthetic['debug-info']
 
 
-def test_filter_reachable_replies_drops_stale_option_branch() -> None:
-    component = _component()
-    km = _reachable_km_fixture()
-    replies = {
-        'chapter.rootQ': {'value': {'type': 'AnswerReply', 'value': 'no'}},
-        'chapter.rootQ.yes.childQ': {
-            'value': {
-                'type': 'StringReply',
-                'value': 'stale child',
-            },
-        },
-    }
-
-    filtered = component._filter_reachable_replies(replies, km)
-
-    assert filtered == {
-        'chapter.rootQ': {'value': {'type': 'AnswerReply', 'value': 'no'}},
-    }
-
-
-def test_filter_reachable_replies_drops_removed_list_item_branch() -> None:
-    component = _component()
-    km = _reachable_km_fixture()
-    replies = {
-        'chapter.datasetsQ': {
-            'value': {
-                'type': 'ItemListReply',
-                'value': ['active-item'],
-            },
-        },
-        'chapter.datasetsQ.active-item.datasetNameQ': {
-            'value': {
-                'type': 'StringReply',
-                'value': 'active',
-            },
-        },
-        'chapter.datasetsQ.removed-item.datasetNameQ': {
-            'value': {
-                'type': 'StringReply',
-                'value': 'stale',
-            },
-        },
-    }
-
-    filtered = component._filter_reachable_replies(replies, km)
-
-    assert filtered == {
-        'chapter.datasetsQ': {
-            'value': {
-                'type': 'ItemListReply',
-                'value': ['active-item'],
-            },
-        },
-        'chapter.datasetsQ.active-item.datasetNameQ': {
-            'value': {
-                'type': 'StringReply',
-                'value': 'active',
-            },
-        },
-    }
-
-
 def test_match_replies_selection_returns_empty_for_no_questions() -> None:
     result, has_answer = _component().match_replies_selection({}, {}, _km_fixture())
     assert result == []
@@ -422,7 +317,12 @@ def test_parse_answer_item_select_reply_returns_selected_item_value() -> None:
     km = {
         'entities': {
             'questions': {
-                'listQ': {'questionType': 'ListQuestion', 'title': 'Languages', 'text': 'List languages'},
+                'listQ': {
+                    'questionType': 'ListQuestion',
+                    'title': 'Languages',
+                    'text': 'List languages',
+                    'itemTemplateQuestionUuids': ['languageQ', 'levelQ'],
+                },
                 'selectQ': {
                     'questionType': 'ItemSelectQuestion',
                     'listQuestionUuid': 'listQ',
@@ -479,117 +379,106 @@ def test_parse_answer_item_select_reply_returns_selected_item_value() -> None:
     assert parsed == 'English'
 
 
-def test_parse_answer_integration_reply_returns_first_raw_and_url() -> None:
+def test_parse_answer_item_select_reply_finds_a_list_outside_its_own_parent() -> None:
     km = {
-        'entities': {
-            'answers': {},
-            'chapters': {},
-            'choices': {},
-            'questions': {},
-        },
-    }
-    answer = {
-        'type': 'IntegrationReply',
-        'value': {
-            'type': 'IntegrationType',
-            'value': '![Logo](data:image/svg+xml;base64,abc) [**Comma-separated Values**](https://fairsharing.org/1398)',
-            'raw': {
-                'abbreviation': 'CSV',
-                'description': (
-                    'A comma-separated values (CSV) file is a delimited text file that uses a '
-                    'comma to separate values. Each line of the file is a data record. Each '
-                    'record consists of one or more fields, separated by commas. The use of the '
-                    'comma as a field separator is the source of the name for this file format. '
-                    'A CSV file typically stores tabular data (numbers and text) in plain text, '
-                    'in which case each line will have the same number of fields.'
-                ),
-                'homepage': 'https://tools.ietf.org/html/rfc4180',
-                'doi': '10.25504/FAIRsharing.1943d4',
-                'name': 'Comma-separated Values',
-            },
-        },
-    }
-
-    parsed = parse_answer(answer, km)
-
-    assert parsed == (
-        '{"abbreviation": "CSV", "description": "A comma-separated values (CSV) file is a '
-        'delimited text file that uses a comma to separate values. Each line of the file is a '
-        'data record. Each record consists of one or more fields, separated by commas. The use '
-        'of the comma as a field separator is the source of the name for this file format. A '
-        'CSV file typically stores tabular data (numbers and text) in plain text, in which case '
-        'each line will have the same number of fields.", "homepage": '
-        '"https://tools.ietf.org/html/rfc4180", "doi": "10.25504/FAIRsharing.1943d4", "name": '
-        '"Comma-separated Values"} https://fairsharing.org/1398'
-    )
-
-
-def test_parse_answer_integration_reply_handles_none_values_in_raw_mapping() -> None:
-    km = {
-        'entities': {
-            'answers': {},
-            'chapters': {},
-            'choices': {},
-            'questions': {},
-        },
-    }
-    answer = {
-        'type': 'IntegrationReply',
-        'value': {
-            'type': 'IntegrationType',
-            'value': 'value',
-            'raw': {
-                'name': 'Zenodo',
-                'homepage': None,
-                'url': None,
-                'doi': None,
-                'description': None,
-            },
-        },
-    }
-
-    parsed = parse_answer(answer, km)
-
-    assert parsed == ('{"name": "Zenodo", "homepage": null, "url": null, "doi": null, "description": null} value')
-
-
-def test_parser_component_item_select_reply_uses_integration_raw_url() -> None:
-    parser = ParserComponent()
-    parser.km = {
         'entities': {
             'questions': {
-                'integrationQ': {'questionType': 'IntegrationQuestion'},
+                'listQ': {'questionType': 'ListQuestion', 'itemTemplateQuestionUuids': ['nameQ']},
+                'nameQ': {'questionType': 'ValueQuestion'},
+                'selectQ': {'questionType': 'ItemSelectQuestion', 'listQuestionUuid': 'listQ'},
+            },
+            'answers': {},
+        },
+    }
+    replies = {
+        'chapterA.listQ': {'value': {'type': 'ItemListReply', 'value': ['selected-item']}},
+        'chapterA.listQ.selected-item.nameQ': {'value': {'type': 'StringReply', 'value': 'Alice'}},
+        'chapterB.parentQ.answer.selectQ': {'value': {'type': 'ItemSelectReply', 'value': 'selected-item'}},
+    }
+
+    parsed = parse_answer(
+        replies['chapterB.parentQ.answer.selectQ']['value'],
+        km,
+        replies=replies,
+        question_path='chapterB.parentQ.answer.selectQ',
+    )
+
+    assert parsed == 'Alice'
+
+
+def test_parse_answer_item_select_reply_takes_the_first_template_question_not_the_first_reply() -> None:
+    km = {
+        'entities': {
+            'questions': {
+                'contributors': {'questionType': 'ListQuestion', 'itemTemplateQuestionUuids': ['name', 'orcid']},
+                'name': {'questionType': 'ValueQuestion'},
+                'orcid': {'questionType': 'IntegrationQuestion'},
+                'user': {'questionType': 'ItemSelectQuestion', 'listQuestionUuid': 'contributors'},
             },
         },
     }
     replies = {
-        'chapter.selectQ': {
-            'value': {
-                'type': 'ItemSelectReply',
-                'value': 'selected-item',
-            },
+        'c1.contributors': {'value': {'type': 'ItemListReply', 'value': ['ferda']}},
+        'c1.contributors.ferda.orcid': {
+            'value': {'type': 'IntegrationReply', 'value': {'type': 'PlainType', 'value': '123abc456def789'}},
         },
-        'chapter.listQ.selected-item.reply.integrationQ': {
-            'value': {
-                'type': 'IntegrationReply',
-                'value': {
-                    'type': 'IntegrationType',
-                    'value': 'value',
-                    'raw': {
-                        'homepage': 'https://tools.ietf.org/html/rfc4180',
-                        'doi': '10.25504/FAIRsharing.1943d4',
-                    },
-                },
+        'c1.contributors.ferda.name': {'value': {'type': 'StringReply', 'value': 'Ferda Mravenec '}},
+        'c2.user': {'value': {'type': 'ItemSelectReply', 'value': 'ferda'}},
+    }
+
+    assert parse_answer(replies['c2.user']['value'], km, replies=replies, question_path='c2.user') == 'Ferda Mravenec'
+
+
+def test_parse_answer_item_select_reply_of_items_selecting_each_other_ends() -> None:
+    km = {
+        'entities': {
+            'questions': {
+                'list': {'questionType': 'ListQuestion', 'itemTemplateQuestionUuids': ['other']},
+                'other': {'questionType': 'ItemSelectQuestion', 'listQuestionUuid': 'list'},
             },
         },
     }
+    replies = {
+        'c1.list': {'value': {'type': 'ItemListReply', 'value': ['a', 'b']}},
+        'c1.list.a.other': {'value': {'type': 'ItemSelectReply', 'value': 'b'}},
+        'c1.list.b.other': {'value': {'type': 'ItemSelectReply', 'value': 'a'}},
+    }
 
-    parsed = parser.get_item_select_question_reply(
-        replies,
-        path='chapter.selectQ',
+    assert parse_answer(replies['c1.list.a.other']['value'], km, replies=replies, question_path='c1.list.a.other') == ''
+
+
+def _integration(value_type: str, value: str, raw: object = None) -> dict[str, Any]:
+    return {'type': 'IntegrationReply', 'value': {'type': value_type, 'value': value, 'raw': raw}}
+
+
+def test_parse_answer_integration_reply_is_its_rendered_text_without_markdown() -> None:
+    rendered = (
+        '![Logo](data:image/svg+xml;base64,PHN2Zz4=) [**Comma-separated Values**](https://fairsharing.org/1398) '
+        '([https://tools.ietf.org/html/rfc4180](https://tools.ietf.org/html/rfc4180), '
+        '[DOI: 10.25504/FAIRsharing.1943d4](https://doi.org/10.25504/FAIRsharing.1943d4))\n'
     )
 
-    assert parsed == ('{"homepage": "https://tools.ietf.org/html/rfc4180", "doi": "10.25504/FAIRsharing.1943d4"} value')
+    parsed = parse_answer(_integration('IntegrationType', rendered, {'name': 'Comma-separated Values'}), {})
+
+    assert parsed == 'Comma-separated Values (https://tools.ietf.org/html/rfc4180, DOI: 10.25504/FAIRsharing.1943d4)'
+
+
+def test_parse_answer_legacy_integration_reply_is_its_rendered_text() -> None:
+    answer = {'type': 'IntegrationReply', 'value': {'type': 'IntegrationLegacyType', 'id': '1', 'value': '*Zenodo*'}}
+
+    assert parse_answer(answer, {}) == 'Zenodo'
+
+
+def test_parse_answer_integration_reply_keeps_single_underscores() -> None:
+    parsed = parse_answer(_integration('IntegrationType', '[my_dataset_v2](https://example.org/a_b_c)', {}), {})
+
+    assert parsed == 'my_dataset_v2'
+
+
+def test_parse_answer_plain_integration_reply_is_the_users_text() -> None:
+    answer = {'type': 'IntegrationReply', 'value': {'type': 'PlainType', 'value': 'potato **format**'}}
+
+    assert parse_answer(answer, {}) == 'potato **format**'
 
 
 async def test_run_renders_parent_and_leaf_sections() -> None:
@@ -606,7 +495,7 @@ async def test_run_renders_parent_and_leaf_sections() -> None:
                     title='Leaf',
                     assignments={
                         'itemQ': {
-                            'question_path': 'ch.listQ.itemQ',
+                            'question_path': 'ch.itemQ',
                             'question_title': 'Item',
                             'question_text': 'Item text',
                             'children': {},
@@ -617,7 +506,7 @@ async def test_run_renders_parent_and_leaf_sections() -> None:
         ),
     ]
     replies = {
-        'ch.listQ.itemQ': {'value': {'type': 'AnswerReply', 'value': 'yes'}},
+        'ch.itemQ': {'value': {'type': 'AnswerReply', 'value': 'yes'}},
     }
 
     result = await component.run_async(

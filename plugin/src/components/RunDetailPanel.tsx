@@ -7,7 +7,7 @@ import { Muted, Title } from '@ds-wizard/plugin-sdk/ui/Text'
 import { useEffect, useState } from 'react'
 
 import { PipelineResultPanel } from '@/components/PipelineResultPanel'
-import { QuestionnaireChangeBadge } from '@/components/QuestionnaireChangeBadge'
+import { QuestionnaireChangeNote } from '@/components/QuestionnaireChangeNote'
 import styles from '@/components/RunDetailPanel.module.css'
 import {
     getRunTimeLabel,
@@ -20,6 +20,7 @@ import type { LatestQuestionnaireEvent } from '@/hooks/useLatestQuestionnaireEve
 import type { PipelineStatusResponse } from '@/types.ts'
 
 type RunDetailPanelProps = {
+    projectUuid: string
     runId: string
     history: UseGenerationHistoryResult
     latestEvent: LatestQuestionnaireEvent
@@ -138,7 +139,7 @@ function RunDetailPanelBody({
     )
 }
 
-export function RunDetailPanel({ runId, history, latestEvent }: RunDetailPanelProps) {
+export function RunDetailPanel({ runId, history, latestEvent, projectUuid }: RunDetailPanelProps) {
     const run = history.getRun(runId)
     const { ensureDetailLoaded, applyStatus } = history
 
@@ -163,8 +164,12 @@ export function RunDetailPanel({ runId, history, latestEvent }: RunDetailPanelPr
                 <Inline>
                     <Badge>{getRunVersionLabel(run)}</Badge>
                     <Muted>{getRunTimeLabel(run)}</Muted>
-                    <QuestionnaireChangeBadge run={run} latestEvent={latestEvent} />
                 </Inline>
+                <QuestionnaireChangeNote
+                    run={run}
+                    latestEvent={latestEvent}
+                    projectUuid={projectUuid}
+                />
             </Stack>
             <RunDetailPanelBody run={run} applyStatus={applyStatus} />
         </Stack>

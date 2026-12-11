@@ -36,7 +36,9 @@ def _knowledge_model(sources: CoverDataSources) -> str:
     if sources.questionnaire_detail is None:
         return ''
     package = sources.questionnaire_detail.knowledge_model_package
-    return ', '.join(value for value in (package.name, package.version) if value)
+    display_name = ', '.join(value for value in (package.name, package.version) if value)
+    # The package id, e.g. ``dsw:root:1.2.0``, says exactly which knowledge model it is.
+    return f'{display_name} ({package.id})' if package.id else display_name
 
 
 def _project_phase(sources: CoverDataSources) -> str:

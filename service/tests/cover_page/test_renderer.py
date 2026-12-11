@@ -25,7 +25,7 @@ def _sources(project_name: str = 'Potato project') -> CoverDataSources:
         permissions=[user_permission('Hana', 'Litavská', ['VIEW', 'COMMENT', 'EDIT', 'ADMIN'])],
         knowledgeModelPackage={
             'uuid': uid('package'),
-            'id': 'dsw.root',
+            'id': 'dsw:root:1.2.0',
             'name': 'DSW Knowledge Model',
             'version': '1.2.0',
             'description': '',
@@ -48,13 +48,13 @@ def test_render_matches_current_cover_markdown() -> None:
     assert markdown == (
         '# Data Management Plan\n'
         '\n'
-        '| Metadata      | Details                        |\n'
-        '|:--------------|:-------------------------------|\n'
-        '| Project Name  | Potato project                 |\n'
-        '| Based On      | DSW Knowledge Model, 1.2.0     |\n'
-        '| Project Phase | Before Submitting the Proposal |\n'
-        '| Created By    | Hana Litavská                  |\n'
-        '| Generated On  | 01.09.2026                     |\n'
+        '| Metadata      | Details                                     |\n'
+        '|:--------------|:--------------------------------------------|\n'
+        '| Project Name  | Potato project                              |\n'
+        '| Based On      | DSW Knowledge Model, 1.2.0 (dsw:root:1.2.0) |\n'
+        '| Project Phase | Before Submitting the Proposal              |\n'
+        '| Created By    | Hana Litavská                               |\n'
+        '| Generated On  | 01.09.2026                                  |\n'
         '\n'
         'Data Management Plan created in Data Stewardship Wizard «ds-wizard.org» '
         'using AI document generation plugin\n'

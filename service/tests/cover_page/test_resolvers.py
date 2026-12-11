@@ -27,7 +27,7 @@ def make_sources(permissions: list[dict[str, Any]] | None = None) -> CoverDataSo
         phaseUuid=uid('phase-1'),
         knowledgeModelPackage={
             'uuid': uid('package'),
-            'id': 'dsw.root',
+            'id': 'dsw:root:1.2.0',
             'name': 'DSW Knowledge Model',
             'version': '1.2.0',
             'description': '',
@@ -52,7 +52,7 @@ def sources() -> CoverDataSources:
 
 def test_registry_resolves_current_cover_data(sources: CoverDataSources) -> None:
     assert resolve_cover_data('questionnaire.project_name', sources) == 'Potato project'
-    assert resolve_cover_data('questionnaire.knowledge_model', sources) == 'DSW Knowledge Model, 1.2.0'
+    assert resolve_cover_data('questionnaire.knowledge_model', sources) == 'DSW Knowledge Model, 1.2.0 (dsw:root:1.2.0)'
     assert resolve_cover_data('questionnaire.project_phase', sources) == 'Before Submitting the Proposal'
     assert resolve_cover_data('static.empty', sources) == ''
     assert resolve_cover_data('system.generated_on', sources) == '01.09.2026'
@@ -62,6 +62,19 @@ def test_registry_resolves_current_cover_data(sources: CoverDataSources) -> None
         ('Version 2', '2018-02-21T00:00:00Z'),
         ('Version 1', '2018-01-21T00:00:00Z'),
     ]
+
+
+def test_knowledge_model_without_a_package_id_is_its_name_and_version() -> None:
+    package = {'uuid': uid('package'), 'name': 'DSW Knowledge Model', 'version': '1.2.0'}
+    detail = questionnaire_detail(KM, knowledgeModelPackage=package)
+    sources = CoverDataSources(
+        questionnaire_detail=detail,
+        knowledge_model=detail.knowledge_model,
+        project_versions=[],
+        generated_on=date(2026, 9, 1),
+    )
+
+    assert resolve_cover_data('questionnaire.knowledge_model', sources) == 'DSW Knowledge Model, 1.2.0'
 
 
 def test_questionnaire_resolvers_return_empty_values_for_missing_data() -> None:

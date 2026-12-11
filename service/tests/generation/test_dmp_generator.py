@@ -1,5 +1,6 @@
 import uuid
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -446,91 +447,38 @@ def test_parse_answer_item_select_reply_of_items_selecting_each_other_ends() -> 
     assert parse_answer(replies['c1.list.a.other']['value'], km, replies=replies, question_path='c1.list.a.other') == ''
 
 
-def test_parse_answer_integration_reply_without_a_url_leaves_out_images() -> None:
-    answer = {
-        'type': 'IntegrationReply',
-        'value': {
-            'type': 'IntegrationType',
-            'value': '![Logo](data:image/svg+xml;base64,abc) **CSV**',
-            'raw': {'id': 1},
-        },
-    }
-
-    assert parse_answer(answer, {'entities': {}}) == '{"id": 1} **CSV**'
+def _integration(value_type: str, value: str, raw: object = None) -> dict[str, Any]:
+    return {'type': 'IntegrationReply', 'value': {'type': value_type, 'value': value, 'raw': raw}}
 
 
-def test_parse_answer_integration_reply_returns_first_raw_and_url() -> None:
-    km = {
-        'entities': {
-            'answers': {},
-            'chapters': {},
-            'choices': {},
-            'questions': {},
-        },
-    }
-    answer = {
-        'type': 'IntegrationReply',
-        'value': {
-            'type': 'IntegrationType',
-            'value': '![Logo](data:image/svg+xml;base64,abc) [**Comma-separated Values**](https://fairsharing.org/1398)',
-            'raw': {
-                'abbreviation': 'CSV',
-                'description': (
-                    'A comma-separated values (CSV) file is a delimited text file that uses a '
-                    'comma to separate values. Each line of the file is a data record. Each '
-                    'record consists of one or more fields, separated by commas. The use of the '
-                    'comma as a field separator is the source of the name for this file format. '
-                    'A CSV file typically stores tabular data (numbers and text) in plain text, '
-                    'in which case each line will have the same number of fields.'
-                ),
-                'homepage': 'https://tools.ietf.org/html/rfc4180',
-                'doi': '10.25504/FAIRsharing.1943d4',
-                'name': 'Comma-separated Values',
-            },
-        },
-    }
-
-    parsed = parse_answer(answer, km)
-
-    assert parsed == (
-        '{"abbreviation": "CSV", "description": "A comma-separated values (CSV) file is a '
-        'delimited text file that uses a comma to separate values. Each line of the file is a '
-        'data record. Each record consists of one or more fields, separated by commas. The use '
-        'of the comma as a field separator is the source of the name for this file format. A '
-        'CSV file typically stores tabular data (numbers and text) in plain text, in which case '
-        'each line will have the same number of fields.", "homepage": '
-        '"https://tools.ietf.org/html/rfc4180", "doi": "10.25504/FAIRsharing.1943d4", "name": '
-        '"Comma-separated Values"} https://fairsharing.org/1398'
+def test_parse_answer_integration_reply_is_its_rendered_text_without_markdown() -> None:
+    rendered = (
+        '![Logo](data:image/svg+xml;base64,PHN2Zz4=) [**Comma-separated Values**](https://fairsharing.org/1398) '
+        '([https://tools.ietf.org/html/rfc4180](https://tools.ietf.org/html/rfc4180), '
+        '[DOI: 10.25504/FAIRsharing.1943d4](https://doi.org/10.25504/FAIRsharing.1943d4))\n'
     )
 
+    parsed = parse_answer(_integration('IntegrationType', rendered, {'name': 'Comma-separated Values'}), {})
 
-def test_parse_answer_integration_reply_handles_none_values_in_raw_mapping() -> None:
-    km = {
-        'entities': {
-            'answers': {},
-            'chapters': {},
-            'choices': {},
-            'questions': {},
-        },
-    }
-    answer = {
-        'type': 'IntegrationReply',
-        'value': {
-            'type': 'IntegrationType',
-            'value': 'value',
-            'raw': {
-                'name': 'Zenodo',
-                'homepage': None,
-                'url': None,
-                'doi': None,
-                'description': None,
-            },
-        },
-    }
+    assert parsed == 'Comma-separated Values (https://tools.ietf.org/html/rfc4180, DOI: 10.25504/FAIRsharing.1943d4)'
 
-    parsed = parse_answer(answer, km)
 
-    assert parsed == ('{"name": "Zenodo", "homepage": null, "url": null, "doi": null, "description": null} value')
+def test_parse_answer_legacy_integration_reply_is_its_rendered_text() -> None:
+    answer = {'type': 'IntegrationReply', 'value': {'type': 'IntegrationLegacyType', 'id': '1', 'value': '*Zenodo*'}}
+
+    assert parse_answer(answer, {}) == 'Zenodo'
+
+
+def test_parse_answer_integration_reply_keeps_single_underscores() -> None:
+    parsed = parse_answer(_integration('IntegrationType', '[my_dataset_v2](https://example.org/a_b_c)', {}), {})
+
+    assert parsed == 'my_dataset_v2'
+
+
+def test_parse_answer_plain_integration_reply_is_the_users_text() -> None:
+    answer = {'type': 'IntegrationReply', 'value': {'type': 'PlainType', 'value': 'potato **format**'}}
+
+    assert parse_answer(answer, {}) == 'potato **format**'
 
 
 async def test_run_renders_parent_and_leaf_sections() -> None:

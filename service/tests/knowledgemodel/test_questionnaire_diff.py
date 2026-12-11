@@ -144,23 +144,27 @@ def test_a_changed_text_sits_under_its_chapter_with_both_values() -> None:
     ]
 
 
-def test_describes_integration_replies_as_the_llm_reads_them() -> None:
+def test_describes_integration_replies_by_their_text() -> None:
     old = {'c1.plain': reply('IntegrationReply', {'type': 'IntegrationType', 'value': 'Zenodo', 'raw': {'id': 1}})}
     new = {'c1.plain': reply('IntegrationReply', {'type': 'PlainType', 'value': 'Dryad'})}
 
     change = find(tree(old, new), 'c1.plain').change
 
-    assert change == ValueChange(ChangeKind.CHANGED, '{"id": 1} Zenodo', 'Dryad')
+    assert change == ValueChange(ChangeKind.CHANGED, 'Zenodo', 'Dryad')
 
 
 def test_an_item_titled_by_an_integration_reply_has_no_images() -> None:
-    integration = {'type': 'IntegrationType', 'value': '![Logo](data:image/png;base64,abc) https://x.org/1', 'raw': {}}
+    integration = {
+        'type': 'IntegrationType',
+        'value': '![Logo](data:image/png;base64,abc) [**CSV**](https://x.org/1)',
+        'raw': {},
+    }
     new = {
         'c1.items': reply('ItemListReply', [ITEM_1]),
         f'c1.items.{ITEM_1}.name': reply('IntegrationReply', integration),
     }
 
-    assert find(tree({}, new), 'c1.items').change == ValueChange(ChangeKind.ADDED, None, '{} https://x.org/1')
+    assert find(tree({}, new), 'c1.items').change == ValueChange(ChangeKind.ADDED, None, 'CSV')
 
 
 def test_an_item_titled_by_an_item_select_takes_the_title_of_the_selected_item() -> None:

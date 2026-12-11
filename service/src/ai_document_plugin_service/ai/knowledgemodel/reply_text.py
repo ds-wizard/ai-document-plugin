@@ -5,16 +5,19 @@ the DSW document context schema). Replies that refer to other replies (item sele
 ``values``: the reply values of the questionnaire by path.
 """
 
-import json
 import logging
-import re
 from collections.abc import Mapping
 from typing import Any
+
+from markdown_it import MarkdownIt
 
 from ai_document_plugin_service.ai.knowledgemodel.list_items import find_list_path
 
 logger = logging.getLogger(__name__)
-RAW_URL_PATTERN = re.compile(r'https?://[^\s)]+')
+_MARKDOWN = MarkdownIt('commonmark')
+# markdown-it refuses some link targets, e.g. an SVG logo as a data URL, so they would stay as text. Only the text
+# is taken from the parse, never rendered, so every target is accepted.
+_MARKDOWN.validateLink = lambda _url: True
 
 
 def get_km_entity(km: dict, collection: str, uuid: str) -> dict[str, Any] | None:
@@ -25,45 +28,23 @@ def get_km_entity(km: dict, collection: str, uuid: str) -> dict[str, Any] | None
     return entity
 
 
-def _strip_markdown_images(raw_value: str) -> str:
-    result: list[str] = []
-    i = 0
-    length = len(raw_value)
+def _plain_integration_text(rendered: str) -> str:
+    """The text a rendered integration reply shows, without its Markdown.
 
-    while i < length:
-        if raw_value.startswith('![', i):
-            alt_end = raw_value.find(']', i + 2)
-            if alt_end == -1 or alt_end + 1 >= length or raw_value[alt_end + 1] != '(':
-                result.append(raw_value[i])
-                i += 1
-                continue
-
-            depth = 1
-            j = alt_end + 2
-            while j < length and depth > 0:
-                if raw_value[j] == '(':
-                    depth += 1
-                elif raw_value[j] == ')':
-                    depth -= 1
-                j += 1
-
-            if depth == 0:
-                i = j
-                continue
-
-        result.append(raw_value[i])
-        i += 1
-
-    return ''.join(result)
-
-
-def _extract_first_non_data_url(raw_value: str) -> str:
-    """The first URL outside images, or the value without its images when it has none."""
-    without_images = _strip_markdown_images(raw_value)
-    plain_url_match = RAW_URL_PATTERN.search(without_images)
-    if plain_url_match is not None:
-        return plain_url_match.group(0)
-    return without_images.strip()
+    The value is the knowledge model's answer template rendered for the selected item, as Markdown. It is parsed
+    as such: links and emphasis keep their text, images (e.g. a logo as a data URL) and raw HTML are dropped.
+    """
+    parts: list[str] = []
+    for block in _MARKDOWN.parse(rendered):
+        if block.type != 'inline':
+            continue
+        for token in block.children or []:
+            if token.type in {'text', 'code_inline'}:
+                parts.append(token.content)
+            elif token.type in {'softbreak', 'hardbreak'}:
+                parts.append(' ')
+        parts.append(' ')
+    return ' '.join(''.join(parts).split())
 
 
 def _parse_integration_reply_value(answer: dict[str, Any]) -> str:
@@ -71,10 +52,8 @@ def _parse_integration_reply_value(answer: dict[str, Any]) -> str:
 
     if value.get('type') == 'PlainType':
         return value.get('value', '')
-    if value.get('type') == 'IntegrationType':
-        raw_json = json.dumps(value.get('raw'), ensure_ascii=False)
-        extracted_url = _extract_first_non_data_url(value.get('value', ''))
-        return f'{raw_json} {extracted_url}' if extracted_url else raw_json
+    if value.get('type') in {'IntegrationType', 'IntegrationLegacyType'}:
+        return _plain_integration_text(value.get('value') or '')
 
     logger.warning('Unknown integration answer type: %s', value.get('type'))
     return ''

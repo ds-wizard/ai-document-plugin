@@ -1,26 +1,27 @@
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Optional
+from uuid import UUID
+
+from ai_document_plugin_service.dsw.paths import QuestionPath
 
 if TYPE_CHECKING:
     from .question_visitor import QuestionVisitor
 
 
-class QuestionnaireElement(ABC):
-    @abstractmethod
-    def get_path(self) -> str: ...
+class QuestionnaireElement(ABC):  # ruff: ignore[abstract-base-class-without-abstract-method]
+    """A question, chapter or answer of the knowledge model, at its place in the questionnaire."""
 
 
 class QuestionData(QuestionnaireElement):
     def __init__(
         self,
-        path: str,
-        uuid: str,
+        path: QuestionPath,
+        uuid: UUID,
         title: str | None,
         text: str | None,
         parent_question: Optional['QuestionData'] = None,
         parent_answer: Optional['OptionsAnswer'] = None,
-        reply: str | None = None,
     ) -> None:
         self.path = path
         self.uuid = uuid
@@ -28,26 +29,18 @@ class QuestionData(QuestionnaireElement):
         self.text = text
         self.parent_question = parent_question
         self.parent_answer = parent_answer
-        self.reply = reply
         self.context: str | None = None
 
     @abstractmethod
     def accept(self, visitor: 'QuestionVisitor') -> list['QuestionData']:
         """Accept a visitor and return the result of visiting this question."""
 
-    def get_path(self) -> str:
-        if self.parent_question is not None:
-            return self.parent_question.get_path() + '.' + self.uuid
-        if self.parent_answer is not None:
-            return self.parent_answer.get_path() + '.' + self.uuid
-        return self.uuid
-
 
 class Chapter(QuestionData):
     def __init__(
         self,
-        path: str,
-        uuid: str,
+        path: QuestionPath,
+        uuid: UUID,
         title: str,
         text: str | None,
         questions: list['QuestionData'],
@@ -71,8 +64,9 @@ class BlankQuestion(QuestionData):
 
     def __init__(self, questions: list['QuestionData']) -> None:
         super().__init__(
-            path='__root__',
-            uuid='__root__',
+            path=QuestionPath(),
+            # The root stands for no entity of the knowledge model.
+            uuid=UUID(int=0),
             title='Root',
             text=None,
         )
@@ -85,8 +79,8 @@ class BlankQuestion(QuestionData):
 class ValueQuestion(QuestionData):
     def __init__(
         self,
-        path: str,
-        uuid: str,
+        path: QuestionPath,
+        uuid: UUID,
         title: str | None,
         text: str | None,
         parent_question: Optional['QuestionData'] = None,
@@ -108,8 +102,8 @@ class ValueQuestion(QuestionData):
 class ListQuestion(QuestionData):
     def __init__(
         self,
-        path: str,
-        uuid: str,
+        path: QuestionPath,
+        uuid: UUID,
         title: str | None,
         text: str | None,
         questions: list['QuestionData'],
@@ -129,19 +123,12 @@ class ListQuestion(QuestionData):
     def accept(self, visitor: 'QuestionVisitor') -> list['QuestionData']:
         return visitor.visit_list_question(self)
 
-    def get_path(self) -> str:
-        if self.parent_question is not None:
-            return self.parent_question.get_path() + '.' + self.uuid + '.*'
-        if self.parent_answer is not None:
-            return self.parent_answer.get_path() + '.' + self.uuid + '.*'
-        return self.uuid + '.*'
-
 
 class OptionsAnswer(QuestionnaireElement):
     def __init__(
         self,
-        path: str,
-        uuid: str,
+        path: QuestionPath,
+        uuid: UUID,
         label: str | None,
         followup_questions: list['QuestionData'],
         parent_question: Optional['OptionsQuestion'] = None,
@@ -152,17 +139,12 @@ class OptionsAnswer(QuestionnaireElement):
         self.followup_questions = followup_questions
         self.parent_question = parent_question
 
-    def get_path(self) -> str:
-        if self.parent_question is None:
-            return self.uuid
-        return self.parent_question.get_path() + '.' + self.uuid
-
 
 class OptionsQuestion(QuestionData):
     def __init__(
         self,
-        path: str,
-        uuid: str,
+        path: QuestionPath,
+        uuid: UUID,
         title: str | None,
         text: str | None,
         answers: list[OptionsAnswer],
@@ -186,14 +168,14 @@ class OptionsQuestion(QuestionData):
 @dataclass
 class Choice:
     label: str
-    uuid: str
+    uuid: UUID
 
 
 class MultiChoiceQuestion(QuestionData):
     def __init__(
         self,
-        path: str,
-        uuid: str,
+        path: QuestionPath,
+        uuid: UUID,
         title: str | None,
         text: str | None,
         choices: list[Choice],
@@ -217,8 +199,8 @@ class MultiChoiceQuestion(QuestionData):
 class IntegrationQuestion(QuestionData):
     def __init__(
         self,
-        path: str,
-        uuid: str,
+        path: QuestionPath,
+        uuid: UUID,
         title: str | None,
         text: str | None,
         parent_question: Optional['QuestionData'] = None,
@@ -240,8 +222,8 @@ class IntegrationQuestion(QuestionData):
 class ItemSelectQuestion(QuestionData):
     def __init__(
         self,
-        path: str,
-        uuid: str,
+        path: QuestionPath,
+        uuid: UUID,
         title: str | None,
         text: str | None,
         parent_question: Optional['QuestionData'] = None,

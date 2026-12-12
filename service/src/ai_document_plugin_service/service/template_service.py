@@ -28,7 +28,9 @@ class TemplateService:
     def __init__(self, database: Database, cover_definition: CoverPageDefinition) -> None:
         self._database = database
         self._cover_page_version = cover_definition.version
-        self._cover_page_sections = cover_definition.sections
+        self._cover_page_sections = [
+            section.model_copy(update={'is_cover_section': True}) for section in cover_definition.sections
+        ]
 
     async def list(self, auth: AuthenticatedUser) -> list[TemplateListItem]:
         records = await self._database.list_templates(auth.tenant_uuid, auth.user_uuid)
@@ -140,10 +142,13 @@ class TemplateService:
             has_cover_page=record.has_cover_page,
         )
 
-    def _to_detail(self, record: TemplateRecord) -> TemplateDetail:
+    @staticmethod
+    def _to_detail(record: TemplateRecord) -> TemplateDetail:
         content = record.content
         if record.has_cover_page:
-            content = content.model_copy(update={'sections': content.sections[len(self._cover_page_sections) :]})
+            content = content.model_copy(
+                update={'sections': [section for section in content.sections if not section.is_cover_section]}
+            )
 
         return TemplateDetail(
             uuid=record.uuid,

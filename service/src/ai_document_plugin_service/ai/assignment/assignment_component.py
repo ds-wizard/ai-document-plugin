@@ -3,7 +3,7 @@ import itertools
 import logging
 import time
 from collections.abc import Callable
-from typing import Any, NamedTuple, TypedDict
+from typing import NamedTuple, TypedDict
 from uuid import UUID
 
 from haystack import component
@@ -26,6 +26,8 @@ from ai_document_plugin_service.ai.common.llm_client import LLMClient
 from ai_document_plugin_service.ai.common.progress import progress_percent
 from ai_document_plugin_service.ai.common.types import AssignmentStats, TemplateContent
 from ai_document_plugin_service.ai.knowledgemodel.types import QuestionData
+from ai_document_plugin_service.dsw.models import KnowledgeModel
+from ai_document_plugin_service.dsw.paths import QuestionPath
 
 logger = logging.getLogger(__name__)
 
@@ -58,14 +60,14 @@ class AssignmentComponent:
     @staticmethod
     def _add_chunk_mapping_to_result(
         *,
-        result_mapping: dict[str, list[UUID]],
+        result_mapping: dict[QuestionPath, list[UUID]],
         question_to_section_ids: dict[str, list[str]],
-        question_id_to_path: dict[str, str],
+        question_id_to_path: dict[str, QuestionPath],
         section_formatter: SectionFormatter,
     ) -> None:
         for question_id, section_ids in question_to_section_ids.items():
             question_path = question_id_to_path.get(question_id)
-            if not question_path:
+            if question_path is None:
                 logger.debug('Path not found for question id %s', question_id)
                 continue
             record_ids = [section_formatter.record_id_for_sid(sid) for sid in section_ids]
@@ -133,7 +135,7 @@ class AssignmentComponent:
         section_formatter = SectionFormatter(sections)
         sections_xml = section_formatter.get_sections_as_xml()
 
-        result_mapping: dict[str, list[UUID]] = {}
+        result_mapping: dict[QuestionPath, list[UUID]] = {}
         total_chunks = len(question_chunks)
         completed_counter = itertools.count(1)
         worker_count = self.llm_client.get_max_workers()
@@ -194,7 +196,7 @@ class AssignmentComponent:
         self,
         data: list[QuestionData],
         template_data: TemplateContent,
-        km: dict[str, Any],
+        km: KnowledgeModel,
         on_progress: Callable[[str], None] | None = None,
         stored_question_paths: SectionQuestionPaths | None = None,
     ) -> AssignmentComponentResult:
@@ -213,7 +215,7 @@ class AssignmentComponent:
         self,
         data: list[QuestionData],
         template_data: TemplateContent,
-        km: dict[str, Any],
+        km: KnowledgeModel,
         on_progress: Callable[[str], None] | None = None,
         stored_question_paths: SectionQuestionPaths | None = None,
     ) -> AssignmentComponentResult:

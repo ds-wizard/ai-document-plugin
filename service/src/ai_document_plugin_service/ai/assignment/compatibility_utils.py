@@ -1,5 +1,4 @@
 import logging
-from typing import Any
 
 from ai_document_plugin_service.ai.assignment.types import (
     AssignmentQuestionNode,
@@ -8,6 +7,8 @@ from ai_document_plugin_service.ai.assignment.types import (
     SectionQuestionPaths,
     SectionRecord,
 )
+from ai_document_plugin_service.dsw.models import Chapter, KnowledgeModel, Question
+from ai_document_plugin_service.dsw.paths import ANY_ITEM, QuestionPath
 
 logger = logging.getLogger(__name__)
 
@@ -15,7 +16,7 @@ logger = logging.getLogger(__name__)
 def convert_mappings_to_assignment_tree_recursive(
     sections: list[SectionRecord],
     section_id_to_paths: SectionQuestionPaths,
-    km: dict[str, Any],
+    km: KnowledgeModel,
 ) -> list[SectionAssignment]:
     """Convert flat leaf assignments into the section hierarchy."""
     result: list[SectionAssignment] = []
@@ -61,63 +62,62 @@ def collect_leaf_question_paths(assignments: list[SectionAssignment]) -> Section
     return paths
 
 
-def _path_exists_in_km(segments: list[str], km: dict[str, Any]) -> bool:
-    entities = km['entities']
-    last_index = len(segments) - 1
-    for index, segment in enumerate(segments):
-        if segment == '*':
+def _path_exists_in_km(path: QuestionPath, km: KnowledgeModel) -> bool:
+    entities = km.entities
+    last_index = len(path) - 1
+    for index, segment in enumerate(path.segments):
+        if segment is ANY_ITEM:
             continue
         if index == 0:
-            found = segment in entities['chapters']
+            found = segment in entities.chapters
         else:
-            found = segment in entities['questions'] or (index < last_index and segment in entities['answers'])
+            found = segment in entities.questions or (index < last_index and segment in entities.answers)
         if not found:
             return False
     return True
 
 
 def expand_assignment_paths(
-    mappings: list[str],
-    km: dict[str, Any],
+    mappings: list[QuestionPath],
+    km: KnowledgeModel,
 ) -> AssignmentTree:
-    """Decompose flat dot-separated assignment paths into nested question nodes.
+    """Decompose flat assignment paths into nested question nodes.
 
     This preserves the previous hierarchical output shape consumed by downstream steps.
     Paths not found in the KM are skipped with a warning, because stored assignments are shared
     between projects whose KMs can differ.
     """
     root: AssignmentTree = {}
-    km_questions = km['entities']['questions']
-    km_chapters = km['entities']['chapters']
+    km_questions = km.entities.questions
+    km_chapters = km.entities.chapters
 
     for path in mappings:
-        segments = path.split('.')
-        if not _path_exists_in_km(segments, km):
-            logger.warning('Skipping assignment path not found in the knowledge model', extra={'question_path': path})
+        if not _path_exists_in_km(path, km):
+            logger.warning(
+                'Skipping assignment path not found in the knowledge model', extra={'question_path': str(path)}
+            )
             continue
         current = root
-        prefix_parts: list[str] = []
 
-        for i, segment in enumerate(segments):
-            prefix_parts.append(segment)
-            if segment == '*':
+        for i, segment in enumerate(path.segments):
+            if segment is ANY_ITEM:
                 continue
-            is_leaf = i == len(segments) - 1
+            is_leaf = i == len(path) - 1
 
             if segment not in current:
-                full_path = '.'.join(prefix_parts)
+                question_data: Chapter | Question
                 if i == 0:
-                    question_data = km_chapters[prefix_parts[0]]
-                elif prefix_parts[-1] in km_questions:
-                    question_data = km_questions[prefix_parts[-1]]
+                    question_data = km_chapters[segment]
+                elif segment in km_questions:
+                    question_data = km_questions[segment]
                 else:
                     # An answer segment, which has no node of its own.
                     continue
 
                 node: AssignmentQuestionNode = {
-                    'question_path': full_path,
-                    'question_title': question_data['title'],
-                    'question_text': question_data['text'],
+                    'question_path': QuestionPath(path.segments[: i + 1]),
+                    'question_title': question_data.title,
+                    'question_text': question_data.text,
                     'children': {},
                 }
                 if is_leaf:

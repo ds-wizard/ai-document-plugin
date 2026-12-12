@@ -1,5 +1,5 @@
 from enum import StrEnum
-from typing import TYPE_CHECKING, Annotated, Self
+from typing import TYPE_CHECKING, Annotated, Literal, Self
 from uuid import UUID
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -268,6 +268,35 @@ class PipelineErrorResponse(ApiModel):
     message: str
 
 
+class QuestionnaireValueChangeResponse(ApiModel):
+    """A reply that differs between the generation and the questionnaire now."""
+
+    kind: Literal['added', 'changed', 'removed']
+    old_value: str | None = None
+    new_value: str | None = None
+
+
+class QuestionnaireChangeNodeResponse(ApiModel):
+    """A chapter, question or list item with changes in it, in the questionnaire's order."""
+
+    path: str
+    kind: Literal['chapter', 'question', 'item']
+    title: str | None = None
+    # The change of this node's own reply, if it changed.
+    change: QuestionnaireValueChangeResponse | None = None
+    # The selected answer of an options question that did not change itself but has changed follow-ups.
+    answer: str | None = None
+    children: list['QuestionnaireChangeNodeResponse']
+    # Whether the questionnaire has this node now, so it can be linked to.
+    reachable: bool
+
+
+class QuestionnaireChangesResponse(ApiModel):
+    # False for generations that did not store their replies, so there is nothing to compare with.
+    available: bool
+    tree: list[QuestionnaireChangeNodeResponse]
+
+
 class PipelineSummaryResponse(ApiModel):
     run_id: UUID
     template_uuid: UUID
@@ -278,6 +307,8 @@ class PipelineSummaryResponse(ApiModel):
     created_at: str
     updated_at: str
     named_version: str | None = None
+    # Newest DSW questionnaire event when the run read the answers; None for older runs.
+    source_event_uuid: UUID | None = None
 
 
 class PipelineStatusResponse(ApiModel):
@@ -294,3 +325,4 @@ class PipelineStatusResponse(ApiModel):
     progress_message: str | None = None
     updated_at: str
     named_version: str | None = None
+    source_event_uuid: UUID | None = None

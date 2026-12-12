@@ -26,6 +26,7 @@ from ai_document_plugin_service.ai.generation.cover_page_component import CoverP
 from ai_document_plugin_service.ai.generation.dmp_generator_component import DmpGeneratorComponent
 from ai_document_plugin_service.ai.generation.llm import SectionGenerationLLM
 from ai_document_plugin_service.ai.knowledgemodel.parser_component import ParserComponent
+from ai_document_plugin_service.ai.knowledgemodel.questionnaire_snapshot import StoredReply, build_snapshot
 from ai_document_plugin_service.ai.persistence.assignment_loader_component import AssignmentLoaderComponent
 from ai_document_plugin_service.ai.persistence.assignment_saver_component import (
     AssignmentSaverComponent,
@@ -42,8 +43,9 @@ from ai_document_plugin_service.cover_page.translations import translate_cover_p
 if TYPE_CHECKING:
     from ai_document_plugin_service.ai.common.llm_client import LLMClient
     from ai_document_plugin_service.ai.common.types import TemplateContent
-    from ai_document_plugin_service.ai.knowledgemodel.dsw_client import DSWClient
     from ai_document_plugin_service.ai.persistence.database import Database
+    from ai_document_plugin_service.dsw.client import DSWClient
+    from ai_document_plugin_service.dsw.models import ProjectVersionList
 
 logger = logging.getLogger(__name__)
 
@@ -57,6 +59,8 @@ class PipelineOutput:
     # Generator output before polishing (the text fed into the polisher).
     dmp_pre_polished: str
     stats: PipelineStats
+    # The replies the document was generated from, kept to tell later what changed in the questionnaire.
+    reply_snapshot: tuple[StoredReply, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -137,7 +141,7 @@ async def run_pipeline(
     *,
     include_cover_page: bool = False,
     created_at: datetime | None = None,
-    project_versions: list[dict],
+    project_versions: list[ProjectVersionList],
     on_progress: ProgressCallback | None = None,
 ) -> PipelineOutput:
     created_at = created_at or datetime.now(tz=UTC)
@@ -152,12 +156,12 @@ async def run_pipeline(
         'Questionnaire detail loaded',
         extra={'duration_ms': round((time.perf_counter() - questionnaire_fetch_started) * 1000, 3)},
     )
-    replies = km_data['replies']
+    replies = km_data.replies
     source_ids = build_source_ids(replies)
-    km = km_data['knowledgeModel']
-    knowledge_model_uuid = UUID(km_data['knowledgeModelPackage']['uuid'])
-    knowledge_model_name = km_data['knowledgeModelPackage']['name']
-    knowledge_model_version = km_data['knowledgeModelPackage']['version']
+    km = km_data.knowledge_model
+    knowledge_model_uuid = km_data.knowledge_model_package.uuid
+    knowledge_model_name = km_data.knowledge_model_package.name
+    knowledge_model_version = km_data.knowledge_model_package.version
 
     if on_progress is not None:
         on_progress('Preparing document template')
@@ -171,7 +175,7 @@ async def run_pipeline(
                     'knowledge_model_uuid': knowledge_model_uuid,
                     'template_uuid': template_uuid,
                 },
-                'parser_component': {'data': km_data},
+                'parser_component': {'data': km},
                 'assignment_component': {
                     'template_data': template_data,
                     'km': km,
@@ -255,6 +259,7 @@ async def run_pipeline(
         markdown=restore_source_paths(result_markdown, source_ids),
         dmp_pre_polished=restore_source_paths(dmp_pre_polished, source_ids),
         stats=pipeline_stats,
+        reply_snapshot=tuple(build_snapshot(km, replies)),
     )
 
 

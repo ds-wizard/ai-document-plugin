@@ -2,6 +2,7 @@ from unittest.mock import AsyncMock
 from uuid import uuid4
 
 import pytest
+from dsw_fixtures import questionnaire_detail, reply
 from haystack import Pipeline
 
 from ai_document_plugin_service.ai.common.source_ids import build_source_ids
@@ -16,11 +17,7 @@ async def test_run_pipeline_passes_typed_template_to_components(monkeypatch):
     runner = AsyncMock(side_effect=StopPipeline)
     monkeypatch.setattr('ai_document_plugin_service.ai.run_pipeline.run_haystack_pipeline', runner)
     client = AsyncMock()
-    client.get_questionnaire_detail.return_value = {
-        'replies': {},
-        'knowledgeModel': {},
-        'knowledgeModelPackage': {'uuid': str(uuid4()), 'name': 'Model', 'version': '1'},
-    }
+    client.get_questionnaire_detail.return_value = questionnaire_detail()
     raw = {'description': 'Metadata', 'sections': [{'title': 'Parent', 'sections': [{'title': 'Child'}]}]}
     template = TemplateContent.model_validate(raw)
 
@@ -43,7 +40,11 @@ async def test_run_pipeline_passes_typed_template_to_components(monkeypatch):
 
 
 async def test_pipeline_restores_sources_in_final_cover_and_pre_polished_outputs(monkeypatch):
-    replies = {'ch.list.item2.q': {}, 'ch.list.item1.q': {}}
+    detail = questionnaire_detail(
+        replies={'ch.list.item2.q': reply('StringReply', 'Two'), 'ch.list.item1.q': reply('StringReply', 'One')}
+    )
+    source_ids = build_source_ids(detail.replies)
+    path_of = {source_id: str(path) for path, source_id in source_ids.items()}
     runner = AsyncMock(
         return_value={
             'dmp_generator_component': {'markdown': '<statement source="q1">Before.</statement>'},
@@ -55,11 +56,7 @@ async def test_pipeline_restores_sources_in_final_cover_and_pre_polished_outputs
     )
     monkeypatch.setattr('ai_document_plugin_service.ai.run_pipeline.run_haystack_pipeline', runner)
     client = AsyncMock()
-    client.get_questionnaire_detail.return_value = {
-        'replies': replies,
-        'knowledgeModel': {},
-        'knowledgeModelPackage': {'uuid': str(uuid4()), 'name': 'Model', 'version': '1'},
-    }
+    client.get_questionnaire_detail.return_value = detail
     result = await run_pipeline(
         questionnaire_uuid=uuid4(),
         template_uuid=uuid4(),
@@ -70,9 +67,9 @@ async def test_pipeline_restores_sources_in_final_cover_and_pre_polished_outputs
         project_versions=[],
     )
     assert runner.await_args is not None
-    assert runner.await_args.kwargs['data']['dmp_generator_component']['source_ids'] == build_source_ids(replies)
-    assert result.dmp_pre_polished == '<statement source="ch.list.item1.q">Before.</statement>'
+    assert runner.await_args.kwargs['data']['dmp_generator_component']['source_ids'] == source_ids
+    assert result.dmp_pre_polished == f'<statement source="{path_of["q1"]}">Before.</statement>'
     assert result.markdown == (
-        '# Cover\n<statement source="ch.list.item2.q">Project.</statement>\n\n'
-        '# Body\n<statement source="ch.list.item1.q ch.list.item2.q">Combined.</statement>'
+        f'# Cover\n<statement source="{path_of["q2"]}">Project.</statement>\n\n'
+        f'# Body\n<statement source="{path_of["q1"]} {path_of["q2"]}">Combined.</statement>'
     )

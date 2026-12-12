@@ -18,10 +18,12 @@ from sqlalchemy.ext.asyncio import AsyncConnection, create_async_engine
 from ai_document_plugin_service.ai.assignment.types import SectionQuestionPaths
 from ai_document_plugin_service.ai.common.config import DatabaseConfig, LLMConfig
 from ai_document_plugin_service.ai.common.types import TemplateContent
+from ai_document_plugin_service.ai.knowledgemodel.questionnaire_snapshot import StoredReply
 from ai_document_plugin_service.ai.persistence.errors import TemplateTitleConflictError
 from ai_document_plugin_service.ai.persistence.schema import create_persistence_schema
 from ai_document_plugin_service.ai.persistence.secret_cipher import SecretCipher
 from ai_document_plugin_service.api.types import PipelineStatus, TemplateScope
+from ai_document_plugin_service.dsw.paths import QuestionPath
 
 logger = logging.getLogger(__name__)
 
@@ -42,10 +44,24 @@ class SectionAssignmentsContainer:
     @classmethod
     def from_rows(cls, row: Row, section_rows: Sequence[Row]) -> 'SectionAssignmentsContainer':
         return cls(
-            question_paths={section_row.section_id: section_row.question_paths for section_row in section_rows},
+            question_paths={
+                section_row.section_id: _parse_question_paths(section_row.question_paths)
+                for section_row in section_rows
+            },
             created_at=row.created_at,
             updated_at=row.updated_at,
         )
+
+
+def _parse_question_paths(texts: Sequence[str]) -> list[QuestionPath]:
+    """The stored question paths of a section; one that is not a path is skipped, so the others still apply."""
+    paths: list[QuestionPath] = []
+    for text in texts:
+        try:
+            paths.append(QuestionPath.parse(text))
+        except ValueError:
+            logger.warning('Skipping stored assignment path that is not a question path', extra={'question_path': text})
+    return paths
 
 
 @dataclass(frozen=True)
@@ -88,6 +104,7 @@ class GenerationUpdate(TypedDict, total=False):
     result_markdown: str | None
     progress_message: str | None
     named_version: str | None
+    source_event_uuid: UUID | None
 
 
 class GenerationStats(TypedDict, total=False):
@@ -115,6 +132,7 @@ class GenerationRecord:
     created_at: datetime
     updated_at: datetime
     named_version: str | None = None
+    source_event_uuid: UUID | None = None
 
     @classmethod
     def from_row(cls, row: Row) -> 'GenerationRecord':
@@ -135,6 +153,7 @@ class GenerationRecord:
             created_at=row.created_at,
             updated_at=row.updated_at,
             named_version=row.named_version,
+            source_event_uuid=row.source_event_uuid,
         )
 
 
@@ -269,6 +288,14 @@ class Database(ABC):
         """Create the stats row of a finished generation."""
 
     @abstractmethod
+    async def save_generation_replies(self, run_id: UUID, replies: Sequence[StoredReply]) -> None:
+        """Store the replies a generation was made from."""
+
+    @abstractmethod
+    async def get_generation_replies(self, run_id: UUID) -> list[StoredReply]:
+        """Get the replies stored with a generation, ordered by path. The caller checks ownership of the run."""
+
+    @abstractmethod
     async def get_generation(
         self,
         run_id: UUID,
@@ -319,6 +346,7 @@ class PostgresDB(Database):
         self.template_table = schema.template_table
         self.generation_table = schema.generation_table
         self.generation_stats_table = schema.generation_stats_table
+        self.generation_reply_table = schema.generation_reply_table
         self.llm_settings_table = schema.llm_settings_table
         self._database_verified = False
         logger.info(
@@ -390,6 +418,7 @@ class PostgresDB(Database):
             'assignment_section',
             'generation',
             'generation_stats',
+            'generation_reply',
             'llm_settings',
         }
         missing_tables = sorted(required_tables - existing_tables)
@@ -456,7 +485,7 @@ class PostgresDB(Database):
                             'knowledge_model_uuid': knowledge_model_uuid,
                             'template_uuid': template_uuid,
                             'section_id': section_id,
-                            'question_paths': paths,
+                            'question_paths': [str(path) for path in paths],
                         }
                         for section_id, paths in question_paths.items()
                     ],
@@ -799,6 +828,34 @@ class PostgresDB(Database):
 
         async with self._connect() as connection:
             await connection.execute(statement)
+
+    async def save_generation_replies(self, run_id: UUID, replies: Sequence[StoredReply]) -> None:
+        if not replies:
+            return
+        await self._ensure_schema()
+        rows = [
+            {
+                'run_id': run_id,
+                'path': str(reply.path),
+                'value': reply.value_json(),
+                'display_text': reply.display_text,
+            }
+            for reply in replies
+        ]
+
+        async with self._connect() as connection:
+            await connection.execute(self.generation_reply_table.insert(), rows)
+
+    async def get_generation_replies(self, run_id: UUID) -> list[StoredReply]:
+        await self._ensure_schema()
+        table = self.generation_reply_table
+        statement = select(table).where(table.c.run_id == run_id).order_by(table.c.path)
+
+        async with self._connect() as connection:
+            result = await connection.execute(statement)
+            rows = result.fetchall()
+
+        return [StoredReply.from_json(row.path, row.value, row.display_text) for row in rows]
 
     async def get_generation(
         self,

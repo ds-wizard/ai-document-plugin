@@ -47,6 +47,7 @@ class TemplateSection(BaseModel):
     model_config = ConfigDict(extra='allow')
 
     title: str
+    is_cover_section: bool = False
     content: str | None = None
     sections: list['TemplateSection'] = Field(default_factory=list)
 

@@ -135,7 +135,13 @@ Metadata and history rendering, and the template preview, use the currently load
 also copied into each template when it is created or updated with the cover page enabled. Editing this file or
 incrementing `version` alone does not update those stored sections.
 
-Coordinate structural section changes with updates to existing templates: the current implementation uses the
-number of sections in the loaded definition to separate cover sections from the document body. Changing that count
-while older templates still contain a different cover structure can misidentify document sections. There is no
-automatic migration of stored templates based on `version`.
+Stored cover sections are marked with `is_cover_section: true`. The template editor hides only marked sections;
+saving replaces them with sections from the current definition. Body sections are preserved even when the number
+of cover sections changes or body sections contain extra `id`, `preview`, and `fields` attributes.
+Sections without the marker are treated as body sections.
+
+Migration `20261211_02` marks the initial cover sections of existing templates using the configured cover
+section count. Run it with the definition used to save those templates, before changing that count.
+It preserves templates without a cover page and templates already containing marked cover sections.
+For unmarked templates, a version mismatch or too few stored sections stops the migration rather than guessing.
+Historical changes to the count under the same version cannot be detected from the stored data.

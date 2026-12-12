@@ -3,6 +3,10 @@
 import re
 from collections.abc import Iterable, Mapping
 from html import escape
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from _typeshed import SupportsRichComparison
 
 _SOURCE_ATTRIBUTE = re.compile(r"""(<statement\s+source\s*=\s*)(["'])(.*?)(\2)""", re.DOTALL)
 _STATEMENT_TAG = re.compile(r'</?statement\b[^>]*>', re.DOTALL)
@@ -70,19 +74,19 @@ def validate_source_ids(markdown: str, allowed_ids: set[str], *, require_sources
         raise SourceValidationError(msg)
 
 
-def build_source_ids(paths: Iterable[str]) -> dict[str, str]:
+def build_source_ids[P: SupportsRichComparison](paths: Iterable[P]) -> dict[P, str]:
     """Assign deterministic IDs to concrete reply paths, including list item UUIDs."""
     return {path: f'q{index}' for index, path in enumerate(sorted(set(paths)), start=1)}
 
 
-def restore_source_paths(markdown: str, source_ids: Mapping[str, str]) -> str:
+def restore_source_paths(markdown: str, source_ids: Mapping[Any, str]) -> str:
     """Expand only statement source attributes; reject missing or unknown identifiers."""
     paths_by_id = {source_id: path for path, source_id in source_ids.items()}
     validate_source_ids(markdown, set(paths_by_id))
 
     def replace(match: re.Match[str]) -> str:
         identifiers = match.group(3).split()
-        paths = ' '.join(paths_by_id[source_id] for source_id in dict.fromkeys(identifiers))
+        paths = ' '.join(str(paths_by_id[source_id]) for source_id in dict.fromkeys(identifiers))
         return f'{match.group(1)}{match.group(2)}{escape(paths, quote=True)}{match.group(2)}'
 
     return _SOURCE_ATTRIBUTE.sub(replace, markdown)

@@ -6,7 +6,7 @@ A reply value is what DSW sends as a reply's ``value`` (see ``ReplyValue``). Rep
 
 import logging
 from collections.abc import Iterator, Mapping
-from typing import override
+from typing import assert_never, override
 from uuid import UUID
 
 from markdown_it import MarkdownIt
@@ -16,6 +16,7 @@ from ai_document_plugin_service.ai.knowledgemodel.list_items import find_list_pa
 from ai_document_plugin_service.dsw.models import (
     AnswerReply,
     FileReply,
+    IntegrationLegacyType,
     IntegrationReply,
     IntegrationType,
     ItemListReply,
@@ -28,7 +29,6 @@ from ai_document_plugin_service.dsw.models import (
     Reply,
     ReplyValue,
     StringReply,
-    UnknownIntegrationReplyType,
 )
 from ai_document_plugin_service.dsw.paths import ReplyPath
 
@@ -36,9 +36,6 @@ logger = logging.getLogger(__name__)
 
 type Replies = Mapping[ReplyPath, ReplyValue]
 """The questionnaire's reply values by path."""
-
-# DSW still sends integration replies of this older type; the generated models do not list it.
-_LEGACY_INTEGRATION_TYPE = 'IntegrationLegacyType'
 
 
 class _TextMarkdown(MarkdownIt):
@@ -92,17 +89,11 @@ def _plain_integration_text(rendered: str) -> str:
 
 
 def _parse_integration_reply_value(answer: IntegrationReply) -> str:
-    value = answer.value
-
-    if isinstance(value, PlainType):
-        return value.value
-    if isinstance(value, IntegrationType) or (
-        isinstance(value, UnknownIntegrationReplyType) and value.type == _LEGACY_INTEGRATION_TYPE
-    ):
-        return _plain_integration_text(value.value)
-
-    logger.warning('Unknown integration answer type: %s', value.type)
-    return ''
+    match answer.value:
+        case PlainType(value=text):
+            return text
+        case IntegrationType(value=text) | IntegrationLegacyType(value=text):
+            return _plain_integration_text(text)
 
 
 def _describe_answer(answer: AnswerReply, km: KnowledgeModel, *, with_advice: bool) -> str:
@@ -189,9 +180,6 @@ def describe_reply(  # ruff: ignore[too-many-return-statements]
 
     ``path`` is the reply's own path, needed for an item select. ``with_advice`` adds an answer's advice to its
     label.
-
-    Raises:
-        RuntimeError: If the reply type is unknown.
     """
     replies = replies or {}
 
@@ -210,10 +198,7 @@ def describe_reply(  # ruff: ignore[too-many-return-statements]
     if isinstance(answer, FileReply):
         logger.debug('Skipping unsupported answer type %s', answer.type)
         return ''
-
-    msg = 'Unknown answer type'
-    logger.error('Unknown answer type encountered while parsing reply', extra={'answer_type': answer.type})
-    raise RuntimeError(msg, answer.type)
+    assert_never(answer)
 
 
 def parse_answer(

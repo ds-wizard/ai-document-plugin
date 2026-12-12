@@ -85,13 +85,6 @@ def test_stores_list_items_in_order() -> None:
     assert snapshot == [stored('c1.items', 'ItemListReply', [ITEM_2, ITEM_1])]
 
 
-def test_stores_replies_of_types_it_does_not_know() -> None:
-    snapshot = snapshot_of({'c1.plain': reply('FutureReply', {'anything': 1})})
-
-    assert snapshot == [stored('c1.plain', 'FutureReply', {'anything': 1})]
-    assert snapshot[0].value_json() == {'type': 'FutureReply', 'value': {'anything': 1}}
-
-
 def test_leaves_out_empty_replies() -> None:
     replies = {
         'c1.plain': reply('StringReply', '   '),

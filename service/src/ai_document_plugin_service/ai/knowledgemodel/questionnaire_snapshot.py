@@ -19,6 +19,7 @@ from ai_document_plugin_service.dsw.models import (
     AnswerReply,
     Choice,
     FileReply,
+    IntegrationLegacyType,
     IntegrationReply,
     IntegrationType,
     ItemListReply,
@@ -29,8 +30,6 @@ from ai_document_plugin_service.dsw.models import (
     Reply,
     ReplyValue,
     StringReply,
-    UnknownIntegrationReplyType,
-    UnknownReplyValue,
 )
 from ai_document_plugin_service.dsw.paths import ReplyPath
 
@@ -73,22 +72,17 @@ def build_snapshot(km: KnowledgeModel, replies: Mapping[ReplyPath, Reply]) -> li
     ]
 
 
-def _is_empty(value: ReplyValue) -> bool:  # ruff: ignore[too-many-return-statements]
+def _is_empty(value: ReplyValue) -> bool:
     match value:
-        case StringReply(value=text):
+        case (
+            StringReply(value=text) | IntegrationReply(value=PlainType(value=text) | IntegrationLegacyType(value=text))
+        ):
             return not text.strip()
         case MultiChoiceReply(value=uuids) | ItemListReply(value=uuids):
             return not uuids
-        case IntegrationReply(value=PlainType(value=text)):
-            return not text.strip()
         case IntegrationReply(value=IntegrationType(value=text, raw=raw)):
             # Empty when it has neither text nor a record.
             return not text.strip() and not raw
-        case IntegrationReply(value=UnknownIntegrationReplyType(value=text)):
-            return not text.strip()
-        case UnknownReplyValue():
-            raw = (value.model_extra or {}).get('value')
-            return raw is None or (isinstance(raw, str) and not raw.strip()) or raw in ([], {})
         case _:
             return False
 

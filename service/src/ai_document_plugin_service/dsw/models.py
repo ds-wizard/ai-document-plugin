@@ -8,41 +8,22 @@ not describe these types well: it declares every tagged union (``Question``, ``R
 most, so we decided to hand-write them.
 
 Only the fields the service reads are declared; DSW sends more, and anything else is ignored, so a field this service
-does not use can change without breaking it. A union tag these models do not list (an older or newer DSW) is read as
-the union's ``Unknown...`` variant instead of failing the whole response.
+does not use can change without breaking it. A union tag these models do not list, e.g. a question type of a newer
+DSW, fails the whole response.
 """
 
 from datetime import datetime
 from typing import Annotated, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Discriminator, Field, JsonValue
-from pydantic import Tag as UnionTag
+from pydantic import BaseModel, ConfigDict, Field, JsonValue
 from pydantic.alias_generators import to_camel
 
 from ai_document_plugin_service.dsw.paths import ReplyPath
 
-UNKNOWN_TAG = 'Unknown'
-
 
 class DswModel(BaseModel):
     model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True, serialize_by_alias=True)
-
-
-class UnknownDswModel(DswModel):
-    """A variant of a union whose tag these models do not list. Keeps every field it was sent."""
-
-    model_config = ConfigDict(extra='allow')
-
-
-def _discriminator(field: str, alias: str, known: frozenset[str]) -> Discriminator:
-    """Choose a union variant by its tag field, and the ``Unknown`` variant for a tag not in ``known``."""
-
-    def tag(value: object) -> str:
-        raw = value.get(alias, value.get(field)) if isinstance(value, dict) else getattr(value, field, None)
-        return raw if isinstance(raw, str) and raw in known else UNKNOWN_TAG
-
-    return Discriminator(tag)
 
 
 # --- Knowledge model -------------------------------------------------------------------------------------------------
@@ -105,36 +86,15 @@ class FileQuestion(_QuestionFields):
     question_type: Literal['FileQuestion'] = 'FileQuestion'
 
 
-class UnknownQuestion(UnknownDswModel):
-    question_type: str
-    title: str = ''
-    text: str | None = None
-
-
 type Question = Annotated[
-    Annotated[ValueQuestion, UnionTag('ValueQuestion')]
-    | Annotated[OptionsQuestion, UnionTag('OptionsQuestion')]
-    | Annotated[MultiChoiceQuestion, UnionTag('MultiChoiceQuestion')]
-    | Annotated[ListQuestion, UnionTag('ListQuestion')]
-    | Annotated[IntegrationQuestion, UnionTag('IntegrationQuestion')]
-    | Annotated[ItemSelectQuestion, UnionTag('ItemSelectQuestion')]
-    | Annotated[FileQuestion, UnionTag('FileQuestion')]
-    | Annotated[UnknownQuestion, UnionTag(UNKNOWN_TAG)],
-    _discriminator(
-        'question_type',
-        'questionType',
-        frozenset(
-            {
-                'ValueQuestion',
-                'OptionsQuestion',
-                'MultiChoiceQuestion',
-                'ListQuestion',
-                'IntegrationQuestion',
-                'ItemSelectQuestion',
-                'FileQuestion',
-            }
-        ),
-    ),
+    ValueQuestion
+    | OptionsQuestion
+    | MultiChoiceQuestion
+    | ListQuestion
+    | IntegrationQuestion
+    | ItemSelectQuestion
+    | FileQuestion,
+    Field(discriminator='question_type'),
 ]
 
 
@@ -179,16 +139,16 @@ class PlainType(DswModel):
     value: str
 
 
-class UnknownIntegrationReplyType(UnknownDswModel):
-    type: str
-    value: str = ''
+class IntegrationLegacyType(DswModel):
+    """A reply picked from an integration of the older kind, which DSW still sends."""
+
+    type: Literal['IntegrationLegacyType'] = 'IntegrationLegacyType'
+    value: str
 
 
 type IntegrationReplyType = Annotated[
-    Annotated[IntegrationType, UnionTag('IntegrationType')]
-    | Annotated[PlainType, UnionTag('PlainType')]
-    | Annotated[UnknownIntegrationReplyType, UnionTag(UNKNOWN_TAG)],
-    _discriminator('type', 'type', frozenset({'IntegrationType', 'PlainType'})),
+    IntegrationType | PlainType | IntegrationLegacyType,
+    Field(discriminator='type'),
 ]
 
 
@@ -217,34 +177,9 @@ class StringReply(DswModel):
     value: str
 
 
-class UnknownReplyValue(UnknownDswModel):
-    type: str
-
-
 type ReplyValue = Annotated[
-    Annotated[AnswerReply, UnionTag('AnswerReply')]
-    | Annotated[FileReply, UnionTag('FileReply')]
-    | Annotated[IntegrationReply, UnionTag('IntegrationReply')]
-    | Annotated[ItemListReply, UnionTag('ItemListReply')]
-    | Annotated[ItemSelectReply, UnionTag('ItemSelectReply')]
-    | Annotated[MultiChoiceReply, UnionTag('MultiChoiceReply')]
-    | Annotated[StringReply, UnionTag('StringReply')]
-    | Annotated[UnknownReplyValue, UnionTag(UNKNOWN_TAG)],
-    _discriminator(
-        'type',
-        'type',
-        frozenset(
-            {
-                'AnswerReply',
-                'FileReply',
-                'IntegrationReply',
-                'ItemListReply',
-                'ItemSelectReply',
-                'MultiChoiceReply',
-                'StringReply',
-            }
-        ),
-    ),
+    AnswerReply | FileReply | IntegrationReply | ItemListReply | ItemSelectReply | MultiChoiceReply | StringReply,
+    Field(discriminator='type'),
 ]
 
 
@@ -261,16 +196,11 @@ class UserMemberDTO(DswModel):
     last_name: str = ''
 
 
-class UnknownMemberDTO(UnknownDswModel):
-    """Any other member, e.g. a user group."""
-
-    type: str
+class UserGroupMemberDTO(DswModel):
+    type: Literal['UserGroupMember'] = 'UserGroupMember'
 
 
-type MemberDTO = Annotated[
-    Annotated[UserMemberDTO, UnionTag('UserMember')] | Annotated[UnknownMemberDTO, UnionTag(UNKNOWN_TAG)],
-    _discriminator('type', 'type', frozenset({'UserMember'})),
-]
+type MemberDTO = Annotated[UserMemberDTO | UserGroupMemberDTO, Field(discriminator='type')]
 
 
 class ProjectPermDTO(DswModel):

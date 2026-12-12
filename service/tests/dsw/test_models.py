@@ -2,7 +2,9 @@ import json
 from pathlib import Path
 from uuid import UUID
 
+import pytest
 from dsw_fixtures import km_json, uid
+from pydantic import ValidationError
 
 from ai_document_plugin_service.dsw.client import NO_EVENTS_UUID, latest_event_uuid
 from ai_document_plugin_service.dsw.models import (
@@ -12,7 +14,6 @@ from ai_document_plugin_service.dsw.models import (
     ProjectEventPage,
     ProjectVersionList,
     Reply,
-    UnknownQuestion,
     ValueQuestion,
 )
 
@@ -45,14 +46,11 @@ def test_fields_the_service_does_not_read_are_ignored() -> None:
     assert km.entities.questions[UUID(uid('q1'))] == ValueQuestion(title='Name')
 
 
-def test_a_question_of_an_unknown_type_still_has_the_fields_all_questions_share() -> None:
-    km = KnowledgeModel.model_validate(
-        km_json({'entities': {'questions': {'q1': {'questionType': 'FutureQuestion', 'title': 'Later'}}}})
-    )
-
-    question = km.entities.questions[UUID(uid('q1'))]
-    assert isinstance(question, UnknownQuestion)
-    assert (question.question_type, question.title) == ('FutureQuestion', 'Later')
+def test_a_question_of_an_unknown_type_is_rejected() -> None:
+    with pytest.raises(ValidationError):
+        KnowledgeModel.model_validate(
+            km_json({'entities': {'questions': {'q1': {'questionType': 'FutureQuestion', 'title': 'Later'}}}})
+        )
 
 
 def test_the_latest_event_is_the_first_of_the_page_whatever_it_holds() -> None:

@@ -1,4 +1,5 @@
 import logging
+from typing import assert_never
 from uuid import UUID
 
 from haystack import component
@@ -271,9 +272,6 @@ class ParserComponent:
 
         Returns:
             QuestionData instance of the appropriate type, or None for skipped question types.
-
-        Raises:
-            ValueError: If the question type is unknown.
         """
         question = get_km_entity(self.entities.questions, 'questions', question_uuid)
         match question:
@@ -296,6 +294,5 @@ class ParserComponent:
                     'Skipping unsupported question type %s for question %s', question.question_type, question_uuid
                 )
                 return None
-            case dsw.UnknownQuestion():
-                error_message = f'Unknown question type: {question.question_type}'
-                raise ValueError(error_message)
+            case _:
+                assert_never(question)

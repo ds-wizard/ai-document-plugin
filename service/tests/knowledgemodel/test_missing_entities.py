@@ -1,6 +1,8 @@
 import logging
 
 import pytest
+from dsw_fixtures import km_model, name, p, replies_model, reply, uid
+from dsw_fixtures import reply_value as dsw_reply_value
 
 from ai_document_plugin_service.ai.knowledgemodel.parser_component import ParserComponent
 from ai_document_plugin_service.ai.knowledgemodel.reply_text import parse_answer
@@ -63,31 +65,33 @@ def km():
 def test_parser_skips_missing_entities_and_preserves_siblings(km, caplog, collection, uuid):
     del km['entities'][collection][uuid]
     with caplog.at_level(logging.WARNING):
-        chapters = ParserComponent().run({'knowledgeModel': km, 'replies': {}})['data']
+        chapters = ParserComponent().run(km_model(km))['data']
 
-    assert any(uuid in record.message and collection in record.message for record in caplog.records)
+    assert any(uid(uuid) in record.message and collection in record.message for record in caplog.records)
     assert all(record.levelno == logging.WARNING for record in caplog.records)
-    assert [chapter.uuid for chapter in chapters] == (
+    assert [name(chapter.uuid) for chapter in chapters] == (
         ['chapter'] if collection == 'chapters' else ['missing-chapter', 'chapter']
     )
     chapter = chapters[-1]
     assert isinstance(chapter, Chapter)
-    questions = {question.uuid: question for question in chapter.questions}
+    questions = {name(question.uuid): question for question in chapter.questions}
     assert isinstance(questions['options'], OptionsQuestion)
     assert isinstance(questions['multi'], MultiChoiceQuestion)
     assert list(questions) == (['options', 'multi'] if uuid == 'list' else ['list', 'options', 'multi'])
-    assert [answer.uuid for answer in questions['options'].answers] == (
+    assert [name(answer.uuid) for answer in questions['options'].answers] == (
         ['answer'] if collection == 'answers' else ['missing-answer', 'answer']
     )
-    assert [choice.uuid for choice in questions['multi'].choices] == (
+    assert [name(choice.uuid) for choice in questions['multi'].choices] == (
         ['choice'] if collection == 'choices' else ['missing-choice', 'choice']
     )
     expected_children = ['value'] if uuid == 'missing-question' else ['missing-question', 'value']
-    assert [question.uuid for question in questions['options'].answers[-1].followup_questions] == expected_children
+    assert [name(question.uuid) for question in questions['options'].answers[-1].followup_questions] == (
+        expected_children
+    )
     if 'list' in questions:
         assert isinstance(questions['list'], ListQuestion)
         assert isinstance(questions['list'].questions[0], ListQuestion)
-        assert [question.uuid for question in questions['list'].questions[0].questions] == expected_children
+        assert [name(question.uuid) for question in questions['list'].questions[0].questions] == expected_children
 
 
 @pytest.mark.parametrize(
@@ -102,27 +106,30 @@ def test_parser_skips_missing_entities_and_preserves_siblings(km, caplog, collec
 def test_missing_reply_entities_are_skipped(km, caplog, reply_type, collection, deleted_uuid, reply_value, expected):
     del km['entities'][collection][deleted_uuid]
     with caplog.at_level(logging.WARNING):
-        assert parse_answer({'type': reply_type, 'value': reply_value}, km) == expected
+        assert parse_answer(dsw_reply_value(reply_type, reply_value), km_model(km)) == expected
     assert len(caplog.records) == 1
-    assert deleted_uuid in caplog.records[0].message
+    assert uid(deleted_uuid) in caplog.records[0].message
 
 
 def test_item_select_uses_the_first_answered_template_question(km, caplog):
     km['entities']['questions']['select'] = {'questionType': 'ItemSelectQuestion', 'listQuestionUuid': 'list'}
     km['entities']['questions']['list']['itemTemplateQuestionUuids'] = ['missing-question', 'value']
-    answer = {'type': 'ItemSelectReply', 'value': 'item'}
-    replies = {
-        'chapter.select': {'value': answer},
-        'chapter.list': {'value': {'type': 'ItemListReply', 'value': ['item']}},
-        'chapter.list.item.other': {'value': {'type': 'StringReply', 'value': 'Ignore'}},
-        'chapter.list.item.value': {'value': {'type': 'StringReply', 'value': 'Keep'}},
-    }
+    replies = replies_model(
+        {
+            'chapter.select': reply('ItemSelectReply', 'item'),
+            'chapter.list': reply('ItemListReply', ['item']),
+            'chapter.list.item.other': reply('StringReply', 'Ignore'),
+            'chapter.list.item.value': reply('StringReply', 'Keep'),
+        }
+    )
+    answer = replies[p('chapter.select')].value
     with caplog.at_level(logging.WARNING):
-        assert parse_answer(answer, km, replies, 'chapter.select') == 'Keep'
+        assert parse_answer(answer, km_model(km), replies, p('chapter.select')) == 'Keep'
     assert not caplog.records
 
 
 def test_item_select_with_missing_own_question(km, caplog):
     with caplog.at_level(logging.WARNING):
-        assert parse_answer({'type': 'ItemSelectReply', 'value': 'item'}, km, {}, 'chapter.absent') == ''
-    assert 'absent' in caplog.text
+        answer = dsw_reply_value('ItemSelectReply', 'item')
+        assert parse_answer(answer, km_model(km), {}, p('chapter.absent')) == ''
+    assert uid('absent') in caplog.text

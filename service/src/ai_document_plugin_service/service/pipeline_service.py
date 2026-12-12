@@ -10,7 +10,6 @@ from ai_document_plugin_service.ai.common.llm_client import LLMClient
 from ai_document_plugin_service.ai.common.llm_error import LLMError
 from ai_document_plugin_service.ai.common.run_context import RunLogContext, run_log_context
 from ai_document_plugin_service.ai.common.trace_context import get_trace_uuid
-from ai_document_plugin_service.ai.knowledgemodel.dsw_client import DSWClient
 from ai_document_plugin_service.ai.knowledgemodel.project_version import resolve_named_version
 from ai_document_plugin_service.ai.knowledgemodel.questionnaire_diff import ChangeNode, change_tree
 from ai_document_plugin_service.ai.persistence.assignment_saver_component import DBSaver
@@ -36,6 +35,8 @@ from ai_document_plugin_service.api.types import (
     QuestionnaireValueChangeResponse,
     TemplateDetail,
 )
+from ai_document_plugin_service.dsw.client import DSWClient
+from ai_document_plugin_service.dsw.models import ProjectVersionList
 from ai_document_plugin_service.service.errors import ConflictError, NotConfiguredError, NotFoundError
 from ai_document_plugin_service.service.pipeline_queue_manager import PipelineQueueManager
 
@@ -168,7 +169,7 @@ def _log_background_update_failure(task: Task[object]) -> None:
 def _change_node_response(node: ChangeNode) -> QuestionnaireChangeNodeResponse:
     change = node.change
     return QuestionnaireChangeNodeResponse(
-        path=node.path,
+        path=str(node.path),
         kind=node.kind.value,
         title=node.title,
         change=QuestionnaireValueChangeResponse(
@@ -385,7 +386,7 @@ class PipelineService:
         *,
         include_cover_page: bool,
         time_zone: str,
-        project_versions: list[dict],
+        project_versions: list[ProjectVersionList],
         auth: AuthenticatedUser,
         config: Config,
     ) -> None:
@@ -434,7 +435,7 @@ class PipelineService:
         *,
         include_cover_page: bool,
         time_zone: str,
-        project_versions: list[dict],
+        project_versions: list[ProjectVersionList],
         auth: AuthenticatedUser,
         config: Config,
     ) -> None:

@@ -42,8 +42,9 @@ from ai_document_plugin_service.cover_page.translations import translate_cover_p
 if TYPE_CHECKING:
     from ai_document_plugin_service.ai.common.llm_client import LLMClient
     from ai_document_plugin_service.ai.common.types import TemplateContent
-    from ai_document_plugin_service.ai.knowledgemodel.dsw_client import DSWClient
     from ai_document_plugin_service.ai.persistence.database import Database
+    from ai_document_plugin_service.dsw.client import DSWClient
+    from ai_document_plugin_service.dsw.models import ProjectVersionList
 
 logger = logging.getLogger(__name__)
 
@@ -139,7 +140,7 @@ async def run_pipeline(
     *,
     include_cover_page: bool = False,
     created_at: datetime | None = None,
-    project_versions: list[dict],
+    project_versions: list[ProjectVersionList],
     on_progress: ProgressCallback | None = None,
 ) -> PipelineOutput:
     created_at = created_at or datetime.now(tz=UTC)
@@ -154,11 +155,11 @@ async def run_pipeline(
         'Questionnaire detail loaded',
         extra={'duration_ms': round((time.perf_counter() - questionnaire_fetch_started) * 1000, 3)},
     )
-    replies = km_data['replies']
-    km = km_data['knowledgeModel']
-    knowledge_model_uuid = UUID(km_data['knowledgeModelPackage']['uuid'])
-    knowledge_model_name = km_data['knowledgeModelPackage']['name']
-    knowledge_model_version = km_data['knowledgeModelPackage']['version']
+    replies = km_data.replies
+    km = km_data.knowledge_model
+    knowledge_model_uuid = km_data.knowledge_model_package.uuid
+    knowledge_model_name = km_data.knowledge_model_package.name
+    knowledge_model_version = km_data.knowledge_model_package.version
 
     if on_progress is not None:
         on_progress('Preparing document template')
@@ -172,7 +173,7 @@ async def run_pipeline(
                     'knowledge_model_uuid': knowledge_model_uuid,
                     'template_uuid': template_uuid,
                 },
-                'parser_component': {'data': km_data},
+                'parser_component': {'data': km},
                 'assignment_component': {
                     'template_data': template_data,
                     'km': km,

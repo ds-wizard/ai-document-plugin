@@ -23,6 +23,7 @@ from ai_document_plugin_service.ai.persistence.errors import TemplateTitleConfli
 from ai_document_plugin_service.ai.persistence.schema import create_persistence_schema
 from ai_document_plugin_service.ai.persistence.secret_cipher import SecretCipher
 from ai_document_plugin_service.api.types import PipelineStatus, TemplateScope
+from ai_document_plugin_service.dsw.paths import QuestionPath
 
 logger = logging.getLogger(__name__)
 
@@ -43,10 +44,24 @@ class SectionAssignmentsContainer:
     @classmethod
     def from_rows(cls, row: Row, section_rows: Sequence[Row]) -> 'SectionAssignmentsContainer':
         return cls(
-            question_paths={section_row.section_id: section_row.question_paths for section_row in section_rows},
+            question_paths={
+                section_row.section_id: _parse_question_paths(section_row.question_paths)
+                for section_row in section_rows
+            },
             created_at=row.created_at,
             updated_at=row.updated_at,
         )
+
+
+def _parse_question_paths(texts: Sequence[str]) -> list[QuestionPath]:
+    """The stored question paths of a section; one that is not a path is skipped, so the others still apply."""
+    paths: list[QuestionPath] = []
+    for text in texts:
+        try:
+            paths.append(QuestionPath.parse(text))
+        except ValueError:
+            logger.warning('Skipping stored assignment path that is not a question path', extra={'question_path': text})
+    return paths
 
 
 @dataclass(frozen=True)
@@ -470,7 +485,7 @@ class PostgresDB(Database):
                             'knowledge_model_uuid': knowledge_model_uuid,
                             'template_uuid': template_uuid,
                             'section_id': section_id,
-                            'question_paths': paths,
+                            'question_paths': [str(path) for path in paths],
                         }
                         for section_id, paths in question_paths.items()
                     ],
@@ -821,8 +836,8 @@ class PostgresDB(Database):
         rows = [
             {
                 'run_id': run_id,
-                'path': reply.path,
-                'value': reply.value,
+                'path': str(reply.path),
+                'value': reply.value_json(),
                 'display_text': reply.display_text,
             }
             for reply in replies
@@ -840,7 +855,7 @@ class PostgresDB(Database):
             result = await connection.execute(statement)
             rows = result.fetchall()
 
-        return [StoredReply(path=row.path, value=row.value, display_text=row.display_text) for row in rows]
+        return [StoredReply.from_json(row.path, row.value, row.display_text) for row in rows]
 
     async def get_generation(
         self,

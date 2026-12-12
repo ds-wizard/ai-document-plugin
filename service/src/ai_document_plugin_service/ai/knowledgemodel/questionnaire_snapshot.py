@@ -88,7 +88,7 @@ def _is_empty(value: ReplyValue) -> bool:  # ruff: ignore[too-many-return-statem
             return not text.strip()
         case UnknownReplyValue():
             raw = (value.model_extra or {}).get('value')
-            return raw is None or raw in ('', [], {})
+            return raw is None or (isinstance(raw, str) and not raw.strip()) or raw in ([], {})
         case _:
             return False
 

@@ -306,11 +306,11 @@ class ProjectEvent(DswModel):
 
 
 class ProjectEventPageEmbedded(DswModel):
-    project_events: list[ProjectEvent] = Field(default_factory=list)
+    project_events: list[ProjectEvent]
 
 
 class ProjectEventPage(DswModel):
-    embedded: ProjectEventPageEmbedded = Field(alias='_embedded', default_factory=ProjectEventPageEmbedded)
+    embedded: ProjectEventPageEmbedded = Field(alias='_embedded')
 
 
 # --- GET /projects/{uuid}/versions -----------------------------------------------------------------------------------

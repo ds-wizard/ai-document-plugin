@@ -17,12 +17,19 @@ from dsw_fixtures import (
     uid,
 )
 
-from ai_document_plugin_service.ai.assignment.types import SectionAssignment, SerializedSectionAssignment
+from ai_document_plugin_service.ai.assignment.types import (
+    AssignmentQuestionNode,
+    AssignmentTree,
+    SectionAssignment,
+    SerializedSectionAssignment,
+)
 from ai_document_plugin_service.ai.common.config import load_config
 from ai_document_plugin_service.ai.common.types import AssignmentStats, TemplateContent, TemplateSection
 from ai_document_plugin_service.ai.generation.cover_page_component import CoverPageComponent
 from ai_document_plugin_service.ai.generation.dmp_generator_component import (
     DmpGeneratorComponent,
+    MatchedItem,
+    MatchedQuestion,
 )
 from ai_document_plugin_service.ai.generation.llm import GenerationLLM
 from ai_document_plugin_service.ai.knowledgemodel.reply_text import parse_answer
@@ -164,14 +171,18 @@ def test_get_wildcard_uuids_returns_empty_for_no_matches() -> None:
     assert result == []
 
 
+def _node(path: str) -> AssignmentQuestionNode:
+    return {'question_path': qp(path), 'question_title': 'Leaf', 'question_text': None, 'children': {}}
+
+
 def test_get_question_path_replaces_wildcards() -> None:
-    question = {'question_path': qp('ch.*.sub.*.leaf')}
+    question = _node('ch.*.sub.*.leaf')
     filled = _component().get_question_path(question, [UUID(uid('a')), UUID(uid('b'))])
     assert filled == qp('ch.a.sub.b.leaf')
 
 
 def test_get_question_path_keeps_wildcards_without_items() -> None:
-    question = {'question_path': qp('ch.*.sub.*.leaf')}
+    question = _node('ch.*.sub.*.leaf')
     assert _component().get_question_path(question, [UUID(uid('a'))]) == qp('ch.a.sub.*.leaf')
 
 
@@ -187,27 +198,8 @@ def test_get_reply_keys_at_level_root() -> None:
 
 def test_flatten_matched_questions_extracts_leaf_rows() -> None:
     matches = [
-        {
-            'type': 'wrapper',
-            'children': [
-                {
-                    'type': 'question',
-                    'question_path': 'p1',
-                    'question_title': 'Q1',
-                    'question_text': 't1',
-                    'reply': 'r1',
-                    'children': [],
-                },
-            ],
-        },
-        {
-            'type': 'question',
-            'question_path': 'p2',
-            'question_title': 'Q2',
-            'question_text': 't2',
-            'reply': None,
-            'children': [],
-        },
+        MatchedItem([MatchedQuestion(p('p1'), 'Q1', 't1', 'r1')]),
+        MatchedQuestion(p('p2'), 'Q2', 't2', None),
     ]
     rows = _component()._flatten_matched_questions(matches, 'sec')
     assert len(rows) == 2
@@ -221,10 +213,7 @@ def test_construct_chapter_prompt_returns_none_for_empty() -> None:
 
 
 def test_construct_chapter_prompt_formats_questions() -> None:
-    replies = [
-        {'type': 'question', 'question_title': 'Q1', 'reply': 'A1', 'children': []},
-    ]
-    prompt = _component().construct_chapter_prompt('Data', replies)
+    prompt = _component().construct_chapter_prompt('Data', [MatchedQuestion(p('q1'), 'Q1', None, 'A1')])
     assert prompt is not None
     assert 'Chapter name: Data' in prompt
     assert 'Q1' in prompt
@@ -256,7 +245,7 @@ async def test_cover_page_component_prepends_cover_page_after_polishing() -> Non
 def test_match_replies_selection_handles_multianswer_groups() -> None:
     component = _component()
     km = _km_fixture()
-    questions = {
+    questions: AssignmentTree = {
         UUID(uid('itemQ')): {
             'question_path': qp('ch.listQ.*.itemQ'),
             'question_title': 'Item',
@@ -271,19 +260,19 @@ def test_match_replies_selection_handles_multianswer_groups() -> None:
         }
     )
 
-    result, has_answer = component.match_replies_selection(questions, replies, km)
+    result = component.match_replies_selection(questions, replies, km)
 
-    assert has_answer is True
     assert len(result) == 2
-    assert all(item['type'] == 'wrapper' for item in result)
-    flattened = [child['reply'] for wrapper in result for child in wrapper['children']]
-    assert sorted(flattened) == ['No', 'Yes']
+    assert all(isinstance(item, MatchedItem) for item in result)
+    flattened = [child.reply for wrapper in result for child in wrapper.children if isinstance(child, MatchedQuestion)]
+    assert len(flattened) == 2
+    assert set(flattened) == {'No', 'Yes'}
 
 
 def test_handle_single_reply_adds_synthetic_neighbour_answers_from_depth_two() -> None:
     component = _component()
     km = _km_fixture()
-    questions = {
+    questions: AssignmentTree = {
         UUID(uid('itemQ')): {
             'question_path': qp('ch.listQ.itemQ'),
             'question_title': 'Item',
@@ -298,7 +287,7 @@ def test_handle_single_reply_adds_synthetic_neighbour_answers_from_depth_two() -
         }
     )
 
-    result, has_answer = component.handle_single_reply(
+    result = component.handle_single_reply(
         questions=questions,
         replies=replies,
         km=km,
@@ -306,19 +295,18 @@ def test_handle_single_reply_adds_synthetic_neighbour_answers_from_depth_two() -
         override_uuids=[],
     )
 
-    assert has_answer is True
-    assert len(result) == 2
-    assert names(result[0]['question_path']) == 'ch.listQ.itemQ'
-    synthetic = next(item for item in result if names(item['question_path']) == 'ch.listQ.neighborQ')
-    assert synthetic['question_title'] == 'Neighbor'
-    assert synthetic['reply'] == 'No'
-    assert synthetic['debug-info']
+    matched = [item for item in result if isinstance(item, MatchedQuestion)]
+    assert matched == result
+    assert [names(item.path) for item in matched] == ['ch.listQ.itemQ', 'ch.listQ.neighborQ']
+    assigned, synthetic = matched
+    assert not assigned.synthetic
+    assert synthetic.title == 'Neighbor'
+    assert synthetic.reply == 'No'
+    assert synthetic.synthetic
 
 
 def test_match_replies_selection_returns_empty_for_no_questions() -> None:
-    result, has_answer = _component().match_replies_selection({}, {}, _km_fixture())
-    assert result == []
-    assert has_answer is False
+    assert _component().match_replies_selection({}, {}, _km_fixture()) == []
 
 
 def test_parse_answer_item_select_reply_returns_selected_item_value() -> None:

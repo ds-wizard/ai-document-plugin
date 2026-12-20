@@ -101,9 +101,11 @@ function RunNameEditor({
 function RunDetailPanelBody({
     run,
     applyStatus,
+    projectUuid,
 }: {
     run: RunRecord
     applyStatus: (status: PipelineStatusResponse) => void
+    projectUuid: string
 }) {
     if (run.status === 'queued' || run.status === 'running') {
         return (
@@ -131,6 +133,7 @@ function RunDetailPanelBody({
 
     return (
         <PipelineResultPanel
+            projectUuid={projectUuid}
             resultMarkdown={run.resultMarkdown}
             resultRunId={run.runId}
             downloadBaseName={run.templateTitle}
@@ -171,7 +174,7 @@ export function RunDetailPanel({ runId, history, latestEvent, projectUuid }: Run
                     projectUuid={projectUuid}
                 />
             </Stack>
-            <RunDetailPanelBody run={run} applyStatus={applyStatus} />
+            <RunDetailPanelBody run={run} applyStatus={applyStatus} projectUuid={projectUuid} />
         </Stack>
     )
 }

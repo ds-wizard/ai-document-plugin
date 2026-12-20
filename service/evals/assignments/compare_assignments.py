@@ -1,14 +1,6 @@
 """Compare the question paths of two assignment result files, section by section.
 
-Takes two files written by run_partial_assignments.py (baseline.json or sections_<indices>.json, from the same
-or different experiments) and compares the sections present in both. A sections file only holds its
-missing sections, so comparing it with a baseline compares exactly the reassigned sections.
-
-Similarity per section is the Jaccard index of the two sets of question paths: |A & B| / |A | B|, so 1.0
-means identical and 0.0 means nothing in common. Two empty sets count as identical (1.0).
-
-From the service directory:
-
+Example:
     uv run python evals/assignments/compare_assignments.py \
         data/results/assignments/my-experiment/baseline.json \
         data/results/assignments/my-experiment/sections_5_7.json

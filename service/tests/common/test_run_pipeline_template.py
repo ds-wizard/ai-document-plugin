@@ -15,19 +15,16 @@ async def test_run_pipeline_passes_typed_template_to_components(monkeypatch):
 
     runner = AsyncMock(side_effect=StopPipeline)
     monkeypatch.setattr('ai_document_plugin_service.ai.run_pipeline.run_haystack_pipeline', runner)
-    client = AsyncMock()
-    client.get_questionnaire_detail.return_value = questionnaire_detail()
     raw = {'description': 'Metadata', 'sections': [{'title': 'Parent', 'sections': [{'title': 'Child'}]}]}
     template = TemplateContent.model_validate(raw)
 
     with pytest.raises(StopPipeline):
         await run_pipeline(
-            questionnaire_uuid=uuid4(),
+            questionnaire=questionnaire_detail(),
             template_uuid=uuid4(),
             template_data=template,
             tenant_uuid=uuid4(),
             pipeline=Pipeline(),
-            dsw_client=client,
             project_versions=[],
         )
 

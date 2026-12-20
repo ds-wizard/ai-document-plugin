@@ -12,6 +12,7 @@ from ai_document_plugin_service.ai.common.run_context import RunLogContext, run_
 from ai_document_plugin_service.ai.common.trace_context import get_trace_uuid
 from ai_document_plugin_service.ai.knowledgemodel.project_version import resolve_named_version
 from ai_document_plugin_service.ai.knowledgemodel.questionnaire_diff import ChangeNode, change_tree
+from ai_document_plugin_service.ai.persistence.assignment_loader_component import DBLoader
 from ai_document_plugin_service.ai.persistence.assignment_saver_component import DBSaver
 from ai_document_plugin_service.ai.persistence.database import (
     Database,
@@ -477,7 +478,7 @@ class PipelineService:
         llm_client = self._llm_clients.get_llm_client(auth.tenant_uuid)
         llm_client.update_config(llm_config.model, llm_config.api_key, llm_config.api_url, llm_config.parallel_workers)
         pipeline = build_pipeline(
-            database=self.database,
+            loader=DBLoader(self.database),
             saver=DBSaver(self.database),
             config=config,
             llm_client=llm_client,
@@ -515,17 +516,17 @@ class PipelineService:
         )
         with run_log_context(log_context):
             dsw_client = DSWClient(auth.token, auth.api_url)
-            # Taken right before run_pipeline reads the answers, so an edit in between only makes the run look
+            # Taken right before the answers are read, so an edit in between only makes the run look
             # changed, never unchanged. A failure here fails the run: it would otherwise lose the change check.
             source_event_uuid = await dsw_client.get_latest_event_uuid(questionnaire_uuid)
+            questionnaire = await dsw_client.get_questionnaire_detail(questionnaire_uuid)
             output = await run_pipeline(
-                questionnaire_uuid=questionnaire_uuid,
+                questionnaire=questionnaire,
                 template_uuid=template_uuid,
                 template_data=template.content,
                 tenant_uuid=auth.tenant_uuid,
                 pipeline=pipeline,
                 on_progress=on_progress,
-                dsw_client=dsw_client,
                 created_at=record.created_at.astimezone(ZoneInfo(time_zone)),
                 project_versions=project_versions,
                 include_cover_page=include_cover_page,

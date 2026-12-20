@@ -1,22 +1,16 @@
 """Run question-to-section assignment fully and then with only some sections missing, and save the results.
 
-First runs the assignment with nothing stored (every leaf section is assigned). With --sections, it then
-runs it once more with exactly the given sections missing and all others stored with their baseline paths.
-Nothing is evaluated here; every run is saved for later comparison.
-
-From the service directory, baseline only:
-
-    uv run --env-file .env python evals/assignments/run_partial_assignments.py --experiment glm5-3-se-run-2 \
+Example:
+    uv run --env-file .env python evals/assignments/run_partial_assignments.py --experiment baseline \
+        --km data/questionnaires/potato.json \
         --template data/templates/science-europe.json
 
-One run with sections 5 and 7 missing together (indices of the leaf sections in tree order, as in sections.json):
+Example where sections 5 and 7 were edited (meaning their ID has changed so they get sent they are 'deleted')
 
     uv run --env-file .env python evals/assignments/run_partial_assignments.py --experiment my-experiment-5-7 \
+        --km data/questionnaires/potato.json \
         --template data/templates/science-europe.json --sections 5 7
 
-LLM settings come from --api-url/--api-key/--model or the LLM_API_URL, LLM_API_KEY and
-LLM_MODEL environment variables. Results go to data/results/assignments/<experiment>/ (gitignored).
-Run with --help for all options.
 """
 
 import argparse
@@ -192,8 +186,8 @@ def _parse_args() -> argparse.Namespace:
     parser.add_argument('--template', required=True, type=Path, help='Template content JSON ({"sections": [...]}).')
     parser.add_argument(
         '--km',
+        required=True,
         type=Path,
-        default=SERVICE_DIR / 'tests/resources/dsw_root_km.json.json',
         help='Knowledge model JSON, or a questionnaire detail with "knowledgeModel" and "replies".',
     )
     parser.add_argument('--api-url', default=os.environ.get('LLM_API_URL', 'https://api.openai.com/v1'))

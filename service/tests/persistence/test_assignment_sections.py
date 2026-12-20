@@ -19,7 +19,7 @@ from ai_document_plugin_service.ai.assignment.types import SectionQuestionPaths
 from ai_document_plugin_service.ai.common.config import load_config
 from ai_document_plugin_service.ai.common.types import TemplateContent
 from ai_document_plugin_service.ai.knowledgemodel.parser_component import ParserComponent
-from ai_document_plugin_service.ai.persistence.assignment_loader_component import AssignmentLoaderComponent
+from ai_document_plugin_service.ai.persistence.assignment_loader_component import AssignmentLoaderComponent, DBLoader
 from ai_document_plugin_service.ai.persistence.assignment_saver_component import AssignmentSaverComponent
 from ai_document_plugin_service.ai.persistence.database import PostgresDB, SectionAssignmentsContainer
 from ai_document_plugin_service.ai.persistence.schema import create_persistence_schema
@@ -84,7 +84,7 @@ def _loader(stored: SectionQuestionPaths | None) -> AssignmentLoaderComponent:
         if stored is None
         else SectionAssignmentsContainer(question_paths=stored, created_at=now, updated_at=now),
     )
-    return AssignmentLoaderComponent(database)
+    return AssignmentLoaderComponent(DBLoader(database))
 
 
 async def test_loader_returns_every_stored_section():

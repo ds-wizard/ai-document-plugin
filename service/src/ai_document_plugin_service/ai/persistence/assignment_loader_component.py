@@ -1,4 +1,5 @@
 import logging
+from abc import ABC, abstractmethod
 from typing import Any
 from uuid import UUID
 
@@ -10,10 +11,25 @@ from ai_document_plugin_service.ai.persistence.database import Database
 logger = logging.getLogger(__name__)
 
 
-@component
-class AssignmentLoaderComponent:
+class Loader(ABC):
+    @abstractmethod
+    async def load(self, knowledge_model_uuid: UUID, template_uuid: UUID) -> SectionQuestionPaths:
+        """Stored question paths of the template's sections, by section id; empty when there are none."""
+
+
+class DBLoader(Loader):
     def __init__(self, database: Database) -> None:
         self.database = database
+
+    async def load(self, knowledge_model_uuid: UUID, template_uuid: UUID) -> SectionQuestionPaths:
+        container = await self.database.get_assignments(knowledge_model_uuid, template_uuid)
+        return container.question_paths if container is not None else {}
+
+
+@component
+class AssignmentLoaderComponent:
+    def __init__(self, loader: Loader) -> None:
+        self.loader = loader
 
     @component.output_types(stored_question_paths=SectionQuestionPaths)
     async def run_async(self, knowledge_model_uuid: UUID, template_uuid: UUID) -> dict[str, Any]:
@@ -22,8 +38,7 @@ class AssignmentLoaderComponent:
             'Loading stored assignments for pipeline',
             extra={'knowledge_model_uuid': knowledge_model_uuid, 'template_uuid': str(template_uuid)},
         )
-        container = await self.database.get_assignments(knowledge_model_uuid, template_uuid)
-        stored = container.question_paths if container is not None else {}
+        stored = await self.loader.load(knowledge_model_uuid, template_uuid)
         logger.info(
             'Assignment load completed',
             extra={

@@ -18,6 +18,7 @@ class StepUsage:
     llm_calls: int
     input_tokens: int
     output_tokens: int
+    duration_ms: float
 
     @classmethod
     def from_stats(cls, stats: AssignmentStats | None) -> 'StepUsage | None':
@@ -27,6 +28,7 @@ class StepUsage:
             llm_calls=stats.total_calls,
             input_tokens=stats.total_input_tokens,
             output_tokens=stats.total_output_tokens,
+            duration_ms=stats.total_duration_ms,
         )
 
 

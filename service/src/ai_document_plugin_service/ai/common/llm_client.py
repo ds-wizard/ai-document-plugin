@@ -2,6 +2,8 @@ import asyncio
 import logging
 import time
 import uuid
+from collections.abc import Callable
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Literal
 
 from openai import APIError, AsyncOpenAI
@@ -19,6 +21,20 @@ type LLMStage = Literal['assignment', 'generation', 'polishing']
 
 MAX_RETRIES = 3
 RETRY_DELAY_S = 2.0
+
+
+@dataclass(frozen=True)
+class LLMCall:
+    """One finished attempt to call the LLM; a retried call gives one per attempt."""
+
+    req_id: str
+    stage: LLMStage
+    request: dict[str, Any]
+    # Wait for a free LLM slot and duration of the call itself.
+    wait_s: float
+    duration_s: float
+    response: ChatCompletion | None = None
+    error: Exception | None = None
 
 
 class InvalidLLMConfigError(ValueError):
@@ -75,10 +91,12 @@ class LLMClient:
     This is because LLM client handles throttling to avoid spamming the LLM API.
     """
 
-    def __init__(self, tenant_uuid: uuid.UUID) -> None:
+    def __init__(self, tenant_uuid: uuid.UUID, on_call: Callable[[LLMCall], None] | None = None) -> None:
         """
         Initializes the client with empty config. Call update_config before using it.
+        :param on_call: called after every attempt to call the LLM, successful or not
         """
+        self._on_call = on_call
         self.tenant_uuid = tenant_uuid
         self.model = None
         self.max_workers = None
@@ -307,6 +325,18 @@ class LLMClient:
             logger.info('LLM call completed', extra=payload)
         else:
             logger.error('LLM call failed', extra=payload)
+        if self._on_call is not None:
+            self._on_call(
+                LLMCall(
+                    req_id=req_id,
+                    stage=stage,
+                    request=request_kwargs,
+                    wait_s=wait_s,
+                    duration_s=duration_s,
+                    response=response,
+                    error=error,
+                )
+            )
 
 
 def _count_messages(messages: object) -> int | None:

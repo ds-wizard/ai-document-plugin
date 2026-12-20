@@ -26,10 +26,10 @@ from ai_document_plugin_service.ai.generation.dmp_generator_component import Dmp
 from ai_document_plugin_service.ai.generation.llm import SectionGenerationLLM
 from ai_document_plugin_service.ai.knowledgemodel.parser_component import ParserComponent
 from ai_document_plugin_service.ai.knowledgemodel.questionnaire_snapshot import StoredReply, build_snapshot
-from ai_document_plugin_service.ai.persistence.assignment_loader_component import AssignmentLoaderComponent
+from ai_document_plugin_service.ai.persistence.assignment_loader_component import AssignmentLoaderComponent, Loader
 from ai_document_plugin_service.ai.persistence.assignment_saver_component import (
     AssignmentSaverComponent,
-    DBSaver,
+    Saver,
 )
 from ai_document_plugin_service.ai.polishing.dmp_polisher_component import DmpPolisherComponent
 from ai_document_plugin_service.ai.polishing.llm import SectionPolishingLLM
@@ -42,9 +42,7 @@ from ai_document_plugin_service.cover_page.translations import translate_cover_p
 if TYPE_CHECKING:
     from ai_document_plugin_service.ai.common.llm_client import LLMClient
     from ai_document_plugin_service.ai.common.types import TemplateContent
-    from ai_document_plugin_service.ai.persistence.database import Database
-    from ai_document_plugin_service.dsw.client import DSWClient
-    from ai_document_plugin_service.dsw.models import ProjectVersionList
+    from ai_document_plugin_service.dsw.models import ProjectDetailQuestionnaireDTO, ProjectVersionList
 
 logger = logging.getLogger(__name__)
 
@@ -81,12 +79,10 @@ def _collect_cover_page_dependencies(
     )
 
 
-def build_pipeline(
-    database: Database, saver: DBSaver, config: Config, llm_client: LLMClient, language: str
-) -> Pipeline:
+def build_pipeline(loader: Loader, saver: Saver, config: Config, llm_client: LLMClient, language: str) -> Pipeline:
     pipeline = Pipeline()
     cover_page = _collect_cover_page_dependencies(config, language)
-    loader_component = AssignmentLoaderComponent(database=database)
+    loader_component = AssignmentLoaderComponent(loader=loader)
     parser_component = ParserComponent()
     assignment_component = AssignmentComponent(llm_client, config)
     assignment_saver_component = AssignmentSaverComponent(saver=saver)
@@ -131,12 +127,11 @@ def build_pipeline(
 
 
 async def run_pipeline(
-    questionnaire_uuid: UUID,
+    questionnaire: ProjectDetailQuestionnaireDTO,
     template_uuid: UUID,
     template_data: TemplateContent,
     tenant_uuid: UUID,
     pipeline: Pipeline,
-    dsw_client: DSWClient,
     *,
     include_cover_page: bool = False,
     created_at: datetime | None = None,
@@ -145,21 +140,11 @@ async def run_pipeline(
 ) -> PipelineOutput:
     created_at = created_at or datetime.now(tz=UTC)
     pipeline_total_started = time.perf_counter()
-    questionnaire_fetch_started = time.perf_counter()
-    try:
-        km_data = await dsw_client.get_questionnaire_detail(questionnaire_uuid=questionnaire_uuid)
-    except Exception:
-        logger.exception('Failed to load questionnaire detail', extra={'questionnaire_uuid': str(questionnaire_uuid)})
-        raise
-    logger.info(
-        'Questionnaire detail loaded',
-        extra={'duration_ms': round((time.perf_counter() - questionnaire_fetch_started) * 1000, 3)},
-    )
-    replies = km_data.replies
-    km = km_data.knowledge_model
-    knowledge_model_uuid = km_data.knowledge_model_package.uuid
-    knowledge_model_name = km_data.knowledge_model_package.name
-    knowledge_model_version = km_data.knowledge_model_package.version
+    replies = questionnaire.replies
+    km = questionnaire.knowledge_model
+    knowledge_model_uuid = questionnaire.knowledge_model_package.uuid
+    knowledge_model_name = questionnaire.knowledge_model_package.name
+    knowledge_model_version = questionnaire.knowledge_model_package.version
 
     if on_progress is not None:
         on_progress('Preparing document template')
@@ -189,7 +174,7 @@ async def run_pipeline(
                 'dmp_generator_component': {
                     'replies': replies,
                     'km': km,
-                    'questionnaire_detail': km_data,
+                    'questionnaire_detail': questionnaire,
                     'project_versions': project_versions,
                     'created_at': created_at,
                     'include_cover_page': include_cover_page,
@@ -212,7 +197,7 @@ async def run_pipeline(
     except Exception:
         logger.exception(
             'Pipeline component execution failed',
-            extra={'questionnaire_uuid': str(questionnaire_uuid), 'template_uuid': str(template_uuid)},
+            extra={'template_uuid': str(template_uuid)},
         )
         raise
     logger.info(
